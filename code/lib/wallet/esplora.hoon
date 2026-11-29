@@ -81,6 +81,17 @@
     (~(get by p.conf) 'price')
   ?.  ?=([~ %s *] said)  default-price-base
   ?:(=('' p.u.said) default-price-base (trip p.u.said))
+::  +defaults: the default provider per network and the default price source,
+::  as json -- the fallbacks a wallet starts with. config.json holds the
+::  overrides; a page reads both and overlays config on these.
+::
+++  defaults
+  ^-  json
+  =/  nets=(list network)  ~[%main %testnet3 %testnet4 %signet %regtest]
+  %-  pairs:enjs:format
+  %+  snoc
+    (turn nets |=(net=network [(scot %tas net) s+(crip (default-base net))]))
+  ['price' s+(crip default-price-base)]
 ::
 ++  price-url
   |=  conf=json
@@ -131,6 +142,71 @@
   |=  [conf=json =network]
   ^-  @t
   (crip (weld (base conf network) "/tx"))
+::  +$request: a request to the esplora service -- one op carrying exactly
+::  the arguments that op needs. A header request without a hash cannot be
+::  constructed, so no reader has to check for one.
+::
++$  request
+  $%  [%address net=network addr=@t]
+      [%utxo net=network addr=@t]
+      [%txs net=network addr=@t]
+      [%price ~]
+      [%broadcast net=network tx=@t]
+      [%header net=network hash=@t]
+      [%block-at net=network height=@t]
+      [%tip net=network]
+      [%blocks net=network height=@t]
+      [%merkle net=network txid=@t]
+  ==
+::  +parse: an incoming request json as a typed request, or ~ when it names
+::  an op we do not answer or omits that op's argument. The network defaults
+::  to main. Validation happens here, once, at the boundary.
+::
+++  parse
+  |=  jon=json
+  ^-  (unit request)
+  =/  net=network
+    (fall ((soft network) (~(get-string jo:json-utils jon) 'network')) %main)
+  =/  need
+    |=  k=@t  ^-  (unit @t)
+    =/  v  (~(get-string jo:json-utils jon) k)
+    ?:(=('' v) ~ `v)
+  ?+    (~(get-string jo:json-utils jon) 'op')  ~
+      %price      `[%price ~]
+      %tip        `[%tip net]
+      %address    =/(a (need 'address') ?~(a ~ `[%address net u.a]))
+      %utxo       =/(a (need 'address') ?~(a ~ `[%utxo net u.a]))
+      %txs        =/(a (need 'address') ?~(a ~ `[%txs net u.a]))
+      %broadcast  =/(a (need 'tx') ?~(a ~ `[%broadcast net u.a]))
+      %header     =/(a (need 'hash') ?~(a ~ `[%header net u.a]))
+      %block-at   =/(a (need 'height') ?~(a ~ `[%block-at net u.a]))
+      %blocks     =/(a (need 'height') ?~(a ~ `[%blocks net u.a]))
+      %merkle     =/(a (need 'txid') ?~(a ~ `[%merkle net u.a]))
+  ==
+::  +to-http: a typed request as the outbound call to put to the provider.
+::  Total -- the type guarantees the argument each op needs. A broadcast
+::  POSTs the raw transaction; every other op GETs.
+::
+++  to-http
+  |=  [conf=json =request]
+  ^-  request:http
+  =/  get  |=(url=@t `request:http`[%'GET' url ~[['Accept' 'application/json']] ~])
+  ?-  request
+    [%address *]    (get (addr-url conf net.request addr.request))
+    [%utxo *]       (get (utxo-url conf net.request addr.request))
+    [%txs *]        (get (txs-url conf net.request addr.request))
+    [%price *]      (get (price-url conf))
+    [%header *]     (get (header-url conf net.request hash.request))
+    [%block-at *]   (get (height-url conf net.request height.request))
+    [%tip *]        (get (tip-url conf net.request))
+    [%blocks *]     (get (blocks-url conf net.request height.request))
+    [%merkle *]     (get (merkle-url conf net.request txid.request))
+      [%broadcast *]
+    :-  %'POST'
+    :+  (tx-url conf net.request)
+      ~[['content-type' 'text/plain']]
+    `(as-octs:mimes:html tx.request)
+  ==
 ::  +read: esplora.json from the nexus root, for a fiber that has a rail.
 ::  Absent or unreadable reads as "no opinion", which is the defaults.
 ::
@@ -148,29 +224,29 @@
 ::  every asker can afford to sit still for the middle one: a scan has
 ::  to stay pausable while the chain service thinks.
 ::
-::    +open     keep a road, poke the question onto it -> that road
-::    +answered has the answer landed yet? -> ~ for "not yet"
-::    +shut     drop the road and cull the grub
+::    +open     keep responses/<id>, poke the request onto main.sig -> that road
+::    +answered has the answer materialized yet? -> ~ for "not yet"
+::    +shut     drop the road — @esplora reaps, the asker never culls
 ::
 ::  +ask is those three for an asker with nothing else to do.
 ::
 ::  The ORDER inside +open is the thing to preserve. The asker picks the
-::  id and keeps the road BEFORE the grub exists, then pokes main.sig to
-::  create it. A keep taken out after the grub is already there can miss
-::  the news it exists to wait for, and the asker parks for ever.
+::  id and keeps responses/<id> BEFORE it exists, then pokes main.sig to
+::  put the request. The answer grub is written only once the request is
+::  answered, so a keep taken out after can miss the very news of its
+::  creation, and the asker parks for ever.
 ::
 ::  This is the lifecycle-grub flow the github, anthropic and openrouter
 ::  proxies use. It is also why an asker needs no write access inside
-::  @esplora's tree: it pokes main.sig and reads ask/.
+::  @esplora's tree: it pokes main.sig and reads responses/.
 ::
 ::  A failure names the step that failed, because every step here fails
 ::  for its own reason and they want different fixes:
 ::
-::    %ask    the question could not be opened — we are not granted
+::    %ask    the request could not be put — we are not granted
 ::            @esplora, or there is no @esplora there
-::    %gone   the grub stopped being a file before it was answered
-::    %junk   it is a file, but not a json object
-::    %slow   it was taken and not answered in time
+::    %junk   the answer is a file, but not a json object
+::    %slow   it was not answered in time
 ::
 ::  ok:false is an answer, not a failure: the nexus was reached and the
 ::  provider said no, and what it said is not ours to interpret.
@@ -192,9 +268,9 @@
   ^-  form:m
   ;<  eny=@uvJ  bind:m  get-entropy:io
   =/  id=@ta  (scot %uv (end [5 3] eny))
-  =/  =road:tarball  [%& %& (weld base /ask) (cat 3 id '.json')]
-  ::  keep FIRST: everything the grub does from here on is news to us,
-  ::  its creation included
+  =/  =road:tarball  [%& %& (weld base /responses) (cat 3 id '.json')]
+  ::  keep FIRST: the answer grub does not exist yet, so its creation is
+  ::  itself the news we are here to wait for
   ;<  *  bind:m  (keep:io /esplora-ask road ~)
   =/  poke-road=road:tarball  [%& %& base %'main.sig']
   ;<  err=(unit tang)  bind:m
@@ -203,25 +279,23 @@
     (pairs:enjs:format ~[['id' s+id] ['req' body]])
   ?^  err  (pure:m |+%ask)
   (pure:m &+road)
-::  +shut: stop following, and clear the record. @esplora keeps nothing
-::  after this: the grub is the whole of it.
+::  +shut: stop following. @esplora keeps the answer and reaps it on its
+::  own schedule; the asker never culls.
 ::
 ++  shut
   |=  =road:tarball
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
-  ;<  ~  bind:m  (drop:io /esplora-ask road)
-  ;<  *  bind:m  (cull-soft:io road)
-  (pure:m ~)
-::  +answered: what the grub holds now. ~ means not yet — a pending grub
-::  is the question, still being worked.
+  (drop:io /esplora-ask road)
+::  +answered: the answer grub's content now. ~ means not yet — the answer
+::  is not materialized, so there is nothing to read.
 ::
 ++  answered
   |=  =road:tarball
   =/  m  (fiber:fiber:nexus ,(unit (each (map @t json) @tas)))
   ^-  form:m
   ;<  =view:nexus  bind:m  (peek:io road ~)
-  ?.  ?=([%file *] view)  (pure:m `|+%gone)
+  ?.  ?=([%file *] view)  (pure:m ~)
   ?:  (is-boom:tarball sang.view)  (pure:m `|+%junk)
   =/  res=(each json tang)  (mule |.(!<(json (need-vase:tarball sang.view))))
   ?.  ?=(%& -.res)  (pure:m `|+%junk)

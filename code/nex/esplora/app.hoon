@@ -1,36 +1,44 @@
 ::  esplora nexus: a bitcoin block-explorer client.
 ::
 ::  A caller asks this nexus for the chain; it queries one provider and keeps
-::  the answer beside the question. It holds /sys/iris and the provider urls,
-::  so callers do not reach the internet themselves.
+::  the answer beside the id the caller chose. It holds /sys/iris and the
+::  provider urls, so callers do not reach the internet themselves.
 ::
-::  The question is a grub, not a poke that returns, because it has to
-::  outlive a reboot. A take is ephemeral: a fiber waiting on an answer is
-::  gone if the kernel restarts mid-query. A grub is state, so the question
-::  persists and +run-ask wakes on it and finishes as if nothing happened.
-::  The dance below is the cost; a request that cannot be lost is the point.
+::  Three roles, all inside this nexus:
 ::
-::  A question is a grub under ask/, its answer written back into it:
+::    main.sig       dispatch: a poke {id, req} opens a transient grub under
+::                   queries/ -- one in-flight request, one fiber -- then
+::                   main.sig is free for the next poke.
+::    queries/<id>   the request fiber: parse the request, put it to the
+::                   provider, poke the answer to responses.sig, then
+::                   evaporate. NOT gained, so a finished query leaves
+::                   nothing behind -- no accumulation to re-clam on a bang.
+::    responses.sig  the manager: materialize each answer as responses/<id>,
+::                   an inert grub the caller reads. Cleanup lives here.
 ::
-::    ask/<id>.json  {"status": "pending", "request": {...}}
-::                -> {"status": "done", "request": {...},
-::                    "ok": true, "code": 200, "body": <the provider>}
-::
-::  The request is kept beside the answer: an answer that erased what it
-::  answered leaves the asker, and the status page, with a result they
-::  cannot attribute.
-::
-::  An asker keeps ask/<id>.json FIRST,
-::  before it exists, then pokes main.sig {"id": ..., "req": {...}}, reads on
-::  news until status is done, then drops and culls the grub. Keeping before
-::  the grub exists: a keep taken out after can miss the very news it waits
-::  for.
-::
-::  A request:
+::  A request is json:
 ::
 ::    {"op": "address"|"utxo"|"txs"|"price", "network": "main",
 ::     "address": "bc1..."}
 ::    {"op": "broadcast", "network": "main", "tx": "<hex>"}
+::
+::  An answer is the request kept beside its outcome, so neither the caller
+::  nor the status page is left with a result it cannot attribute:
+::
+::    responses/<id>.json  {"status": "done", "request": {...},
+::                          "ok": true, "code": 200, "body": <the provider>,
+::                          "at": "~2026..."}
+::
+::  A caller keeps responses/<id>.json FIRST, before it exists, then pokes
+::  main.sig {"id": ..., "req": {...}}, and reads on news. Keeping before the
+::  grub exists: a keep taken out after can miss the very news it waits for.
+::  The caller never culls -- the answer is esplora's to materialize and
+::  esplora's to reap.
+::
+::  The answer is a read, not a poke back: esplora writes it into its own
+::  grub and the caller subscribes, so esplora needs no outbound grant to
+::  each caller. The query fiber's poke to responses.sig is esplora to
+::  esplora, so it needs none either.
 ::
 ::  Nobody but this nexus speaks to the provider; which provider lives in
 ::  config.json: {"<network>": "<base url>"}.
@@ -39,7 +47,6 @@
 ::
 /<  wt          /lib/wallet-types.hoon    ::  the shapes a chain answer comes back in
 /<  esp         /lib/wallet/esplora.hoon  ::  which provider answers, and how to ask it
-/<  nw          /lib/nexus-web.hoon       ::  serving the page
 ::
 ::  the status page - its assets. The page reads this nexus's state through
 ::  the kernel's peek api; this nexus only hands it the files.
@@ -62,30 +69,37 @@
     ++  on-load
       |=  =ball:tarball
       ^-  bole:tarball
-      ::  the providers and price the page shows are derived from config.json
-      ::  into providers.json beside it, so the page peeks state through the
-      ::  kernel api rather than asking this nexus to assemble a view. Read
-      ::  config from the ball this load carries.
-      =/  conf=json
-        =/  c=(unit sang:tarball)  (~(get ba:tarball ball) [/ %'config.json'])
-        ?~  c  [%o ~]
-        (fall (mole |.(;;(json (sang-noun:tarball u.c)))) [%o ~])
       %+  spin:loader  ball
       :~  (manifest:loader 0)
-          [%over %& [/ %'providers.json'] [[/ %json] (resolve-providers conf)]]
-          [%over %& [/ %'link.json'] [[/ %json] (as-json:loader link-mime)]]
-          [%over %& [/ %'tile.json'] [[/ %json] (as-json:loader tile-mime)]]
-          [%over %& [/ %'icon.svg'] [[/ %mime] ui-icon]]
-          [%over %& [/ %'index.html'] [[/ %mime] ui-html]]
-          [%over %& [/ %'app.js'] [[/ %mime] ui-js]]
-          [%over %& [/ %'style.css'] [[/ %mime] ui-css]]
-          [%over %& [/ %'weir.json'] [[/ %json] (as-json:loader weir-mime)]]
-          [%fall %& [/ %'activity.json'] [[/ %json] (as-json:loader activity-mime)]]  ::  the log, seeded empty
-          [%fall %& [/ %'config.json'] [[/ %json] init:esp]]         ::  who to ask, per network
-          [%over %& [/ %'main.sig'] [[/ %sig] ~]]                    ::  takes the pokes that open a question
-          [%fall %| /ask empty-dir:loader]                           ::  every question asked and not yet collected
+          ::  the request -> response machine: a poke opens a request under
+          ::  queries/, a fiber answers it and evaporates, the manager keeps
+          ::  the answer under responses/
+          ::
+          [%over %& [/ %'main.sig'] [[/ %sig] ~]]                    ::  dispatch: takes the pokes that open a request
+          [%fall %| /queries empty-dir:loader]                       ::  one transient fiber per in-flight request, evaporates when answered
+          [%over %& [/ %'responses.sig'] [[/ %sig] ~]]               ::  the manager: materializes answers, reaps old ones
+          [%fall %| /responses empty-dir:loader]                     ::  the answer per request id, inert, read by the caller
+          ::  who it asks: the esp defaults, overridden by config
+          ::
+          [%over %& [/ %'defaults.json'] [[/ %json] defaults:esp]]   ::  the default provider per network
+          [%fall %& [/ %'config.json'] [[/ %json] init:esp]]         ::  the overrides: which provider, per network
+          ::  the status page: its assets, its tile and name, its http serving
+          ::
+          [%over %& [/ %'index.html'] [[/ %mime] ui-html]]           ::  the page
+          [%over %& [/ %'app.js'] [[/ %mime] ui-js]]                 ::  what it does
+          [%over %& [/ %'style.css'] [[/ %mime] ui-css]]             ::  how it looks
+          [%over %& [/ %'icon.svg'] [[/ %mime] ui-icon]]             ::  the tile icon
+          [%over %& [/ %'tile.json'] [[/ %json] (as-json:loader tile-mime)]]  ::  its launcher tile
+          [%over %& [/ %'link.json'] [[/ %json] (as-json:loader link-mime)]]  ::  the name it answers to, for /sys/link
           [%over %& [/ %'web.sig'] [[/ %sig] ~]]                     ::  the page's http binding
-          [%fall %| /requests empty-dir:loader]                      ::  one fiber per request to it
+          [%fall %| /requests empty-dir:loader]                      ::  one fiber per inbound http request
+          ::  observability: a feed of answered requests, written by the manager
+          ::  and read by the page -- load-bearing for neither
+          ::
+          [%fall %& [/ %'activity.json'] [[/ %json] (as-json:loader activity-mime)]]  ::  newest first, capped at 200
+          ::  permissions: the roads it asks for, and what the user has granted
+          ::
+          [%over %& [/ %'weir.json'] [[/ %json] (as-json:loader weir-mime)]]  ::  the roads it asks for, and why
           [%stay %& [/ %'grant.json']]                               ::  what the user has granted
       ==
     ::
@@ -96,222 +110,182 @@
       =/  m  (fiber:fiber:nexus ,~)
       ^-  process:fiber:nexus
       ?+    rail  stay:m
-          ::  the pokes that open a question
-          ::
+        ::  dispatch: a poke {id, req} opens a grub under queries/ which handles the request
+        ::            and saves the response in responses/
+        ::
           [~ %'main.sig']
-        main-loop
-          ::  one question, one fiber, the answer written beside it
-          ::
-          [[%ask ~] @]
-        run-ask
-          ::  the page: bound here, each request served below
-          ::
+        |-
+        ;<  q=(unit query)  bind:m  take-query :: parse input as a request
+        ?~  q  $                               :: ignore non-requests
+        :: open it under queries/ as a transient grub -- not gained, so it
+        :: evaporates once answered
+        ::
+        =/  =road:tarball  (cord-to-road:tarball (crip "./queries/{(trip id.u.q)}.json"))
+        =/  content=json  (pairs:enjs:format ~[['id' s+id.u.q] ['req' req.u.q]])
+        ;<  ~  bind:m  (make:io road |+[[[/ %json] content] ~])
+        $
+        ::  a process for handling a request; responses are past to responses.sig to be saved
+        ::
+          [[%queries ~] @]
+        :: extract the id and request this grub holds
+        ::
+        ;<  own=json  bind:m  (get-state-as:io ,json)
+        =/  id=@t  (~(dug jo:json-utils own) /id so:dejs:format '')
+        =/  req-json=json  (~(gut jo:json-utils own) /req [%o ~])
+        =/  req=(unit request:esp)  (parse:esp req-json)
+        :: handle bad request
+        ::
+        ?~  req
+          (deliver-response id req-json %.n 0 'bad request' ~)
+        :: the provider's outcome:
+        ::  ok:   did it answer
+        ::  code: the HTTP status code (e.g. 200, 404)
+        ::  err:  any error
+        ::  body: response content
+        ::
+        ;<  [ok=? code=@ud err=@t body=(unit json)]  bind:m  (query-provider u.req)
+        :: hand the outcome to responses.sig to materialize and save
+        ::
+        (deliver-response id req-json ok code err body)
+        ::  the manager: take each result a query hands off, materialize it
+        ::  as responses/<id> -- inert, the caller reads it -- and log it
+        ::
+          [~ %'responses.sig']
+        ::
+        ::  TODO: reap responses past a configurable age (responses-ttl in
+        ::        config.json), opportunistically here on each new result.
+        ::        Needs a way to enumerate responses/ (an index threaded
+        ::        through this loop, or a dir read) so they do not grow
+        ::        without bound.
+        |-
+        ;<  [=from:fiber:nexus =sage:tarball]  bind:m  take-poke-from:io
+        :: ignore non-json
+        ?.  =([/ %json] p.sage)  ~&(>>> [%esplora-responses-bad-poke mark=p.sage from=from] $)
+        =/  ans=(unit answer)  (parse-answer !<(json q.sage))
+        ?~  ans  ~&(>>> "%esplora-responses: response malformed" $) :: ignore malformed
+        :: get timestamp to inform the response and the activity log
+        ::
+        ;<  now=@da  bind:m  get-time:io
+        :: materialize the result as responses/<id>
+        ::
+        =/  =road:tarball  (cord-to-road:tarball (crip "./responses/{(trip id.u.ans)}.json"))
+        ;<  ~  bind:m  (over:io road [[/ %json] (response-json u.ans now)])
+        :: append to a simple activity log visible in the frontend for convenience
+        ::
+        ;<  ~  bind:m  (append-activity (activity-entry u.ans now))
+        $
+        ::  bind the url and direct inbound HTTP requests to be handled in requests/
+        ::
           [~ %'web.sig']
         ;<  ~  bind:m  (bind-http-self:io [~ /grubbery/esplora])
         http-dispatch:io
-          ::  one request to it, served
-          ::
+        ::  one request to it, served
+        ::
           [[%requests ~] @]
-        (serve rail name.rail)
+        :: extract relevent request data
+        ::
+        =/  eyre-id=@ta  name.rail
+        ;<  [src=@p req=inbound-request:eyre]  bind:m  (get-state-as:io ,[src=@p inbound-request:eyre])
+        ;<  our=@p  bind:m  get-our:io
+        ::  forbidden if not us
+        ::
+        ?.  =(src our)
+          (send-simple:http-res:io eyre-id [[403 ~] `(as-octs:mimes:html 'Forbidden')])
+        :: parse file name out of url
+        :: TODO: this approach to file-reading is strongly deprecated and should be refactored
+        ::       to go through the kernel HTTP API
+        ::
+        =/  [site=path *]  (parse-url:http-utils url.request.req)
+        =/  suffix=path  (slag (lent `path`/grubbery/esplora) site)
+        =/  file=@ta  ?~(suffix 'index.html' i.suffix)
+        :: peek for the named file converted to mime data
+        ::
+        ;<  v=view:nexus  bind:m  (peek:io [%| 1 %& / file] `[/ %mime])
+        :: if the result is not a file, respond with a 'Not found'
+        ::
+        ?.  ?=([%file *] v)
+          (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Not found')])
+        :: if the result is a file, respond with the mime data
+        ::
+        %+  send-simple:http-res:io
+          eyre-id
+        %-  mime-response:http-utils
+        !<(mime (need-vase:tarball sang.v))
       ==
     --
 |%
-::  +resolve-providers: the provider per network and the price source,
-::  config's choice or the default, as the status page reads them. The
-::  defaults and the overlay live in the esp lib; this only lays them out
-::  as json for providers.json, derived from config.json on load.
+::  the dispatch side -- a poke opens a request, one transient grub per.
 ::
-++  resolve-providers
-  |=  conf=json
-  ^-  json
-  =/  nets=(list @t)  ~['main' 'testnet3' 'testnet4' 'signet' 'regtest']
-  =/  named                             ::  does config name this key?
-    |=  key=@t
-    ^-  ?
-    ?.  ?=([%o *] conf)  |
-    =/  g=(unit json)  (~(get by p.conf) key)
-    &(?=([~ %s *] g) !=('' p.u.g))
-  %-  pairs:enjs:format
-  :~  :-  'providers'
-      :-  %a
-      %+  turn  nets
-      |=  net=@t
-      ^-  json
-      =/  =network  (fall ((soft network) net) %main)
-      %-  pairs:enjs:format
-      :~  ['network' s+net]
-          ['url' s+(crip (base:esp conf network))]
-          ['configured' b+(named net)]
-      ==
-      :-  'price'
-      %-  pairs:enjs:format
-      :~  ['url' s+(crip (price-base:esp conf))]
-          ['configured' b+(named 'price')]
-      ==
-  ==
-::  the ask protocol - a question opened by a poke, answered beside itself.
+::  $query: what a poke opens -- the id the caller chose, and the request to
+::  put to the provider.
 ::
-::  +main-loop: the fiber on main.sig. It receives every question a caller
-::  pokes in and opens it as a pending ask/<id>.json grub for +run-ask to
-::  answer. One poke, one grub; it never returns.
++$  query  [id=@t req=json]
+::  +take-query: the next request a poke opens, or ~ for a poke that is not
+::  one -- the wrong mark, or json with no id or request. A rejected poke is
+::  logged and skipped, never answered.
 ::
-++  main-loop
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  |-
-  ;<  ask=(unit question)  bind:m  take-question
-  ?~  ask  $
-  ;<  ~  bind:m  (open-ask u.ask)
-  $
-::  $question: what a poke opens — the id the asker chose, and the request
-::  to put to the provider.
-::
-+$  question  [id=@t req=json]
-::  +take-question: the next question a poke opens, or ~ for a poke that is
-::  not one — the wrong mark, or json with no id or request. A rejected poke
-::  is logged and skipped, never answered.
-::
-++  take-question
-  =/  m  (fiber:fiber:nexus ,(unit question))
+++  take-query
+  =/  m  (fiber:fiber:nexus ,(unit query))
   ^-  form:m
   ;<  [=from:fiber:nexus =sage:tarball]  bind:m  take-poke-from:io
   ?.  =([/ %json] p.sage)
     ~&  >>>  [%esplora-unrecognized-poke mark=p.sage from=from]
     (pure:m ~)
-  =/  ask=(unit question)  (parse-ask !<(json q.sage))
-  ?~  ask
+  =/  q=(unit query)  (parse-query !<(json q.sage))
+  ?~  q
     ~&  >>>  "%esplora: poke missing id or req"
     (pure:m ~)
-  (pure:m ask)
-::  +parse-ask: a poke's json as the question it opens. ~ when it names
-::  no id or no request, which is the only thing wrong with it we can see
-::  from here.
+  (pure:m q)
+::  +parse-query: a poke's json as the request it opens. ~ when it names no
+::  id or no request, the only thing wrong with it we can see from here.
 ::
-++  parse-ask
+++  parse-query
   |=  jon=json
-  ^-  (unit question)
+  ^-  (unit query)
   =/  id=@t  (~(dug jo:json-utils jon) /id so:dejs:format '')
   =/  req=(unit json)  (~(get jo:json-utils jon) /req)
-  ?:  |(=('' id) ?=(~ req))  ~
+  ?:  |(=('' id) ?=(~ req))
+    ~
   `[id u.req]
-::  +open-ask: write a question as a pending grub under ask/, gained so the
-::  answer outlives this fiber and the asker is still reading when +run-ask
-::  fills it in.
+::  +deliver-response: poke the answer to responses.sig, which materializes
+::  and saves it.
 ::
-++  open-ask
-  |=  =question
+++  deliver-response
+  |=  [id=@t req=json ok=? code=@ud err=@t body=(unit json)]
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
-  =/  =road:tarball  (ask-road id.question)
-  =/  content=json
-    (pairs:enjs:format ~[['status' s+'pending'] ['request' req.question]])
-  ;<  ~  bind:m  (make:io road |+[[[/ %json] content] ~])
-  (gain:io road %.y)
-::  +ask-road: where a question by that id is kept, beside this nexus.
+  %+  poke:io
+    [%| 1 %& / %'responses.sig']
+  :-  [/ %json]
+  %-  pairs:enjs:format
+  :~  ['id' s+id]
+      ['request' req]
+      ['ok' b+ok]
+      ['code' (numb:enjs:format code)]
+      ['error' s+err]
+      ['body' (fall body ~)]
+  ==
+::  +query-provider: run one request against the provider and return its
+::  outcome. The only place this nexus reaches past the ship -- it reads
+::  which provider config names, builds the HTTP call, puts it over iris,
+::  and reduces the one response to four fields:
 ::
-++  ask-road
-  |=  id=@t
-  ^-  road:tarball
-  (cord-to-road:tarball (crip "./ask/{(trip id)}.json"))
-::  +query-provider: the one place this nexus reaches past the ship. It
-::  builds the request the op needs -- a broadcast POSTs the raw
-::  transaction, every other op GETs -- puts it to the provider over iris,
-::  and hands back the single response. Nobody else here speaks outward; a
-::  caller's question becomes this outbound query and nothing more.
+::    ok    did the provider answer with a status the caller can trust (<300)
+::    code  the HTTP status it answered with, 0 if it never answered
+::    err   what went wrong when nothing usable came back, '' otherwise
+::    body  the answer -- parsed json, the raw text if it did not parse,
+::          or ~ when there was no body
 ::
 ++  query-provider
-  |=  [req=request url=@t]
-  =/  m  (fiber:fiber:nexus ,client-response:iris)
+  |=  req=request:esp
+  =/  m  (fiber:fiber:nexus ,[ok=? code=@ud err=@t body=(unit json)])
   ^-  form:m
-  ;<  ~  bind:m  (send-request:io (ask-request req url))
-  take-client-response:io
-::  +run-ask: answer the pending question this grub holds, beside it.
-::
-::  Only a pending grub is work. A grub that already holds an answer is this
-::  fiber waking after a reboot; the answer is what matters, so it stays.
-::
-++  run-ask
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ::  the grub this fiber woke on; only a pending question is work — a done
-  ::  one is this fiber back after a reboot, and its answer stays
-  ;<  own=json  bind:m  (get-state-as:io ,json)
-  ?.  =('pending' (~(dug jo:json-utils own) /status so:dejs:format ''))  stay:m
-  ::  the request it holds, and the url its op and configured provider give it
-  =/  req=request  (parse-request (~(gut jo:json-utils own) /request [%o ~]))
-  ;<  conf=json  bind:m  (read:esp [%| 1 %& / %'config.json'])
-  =/  url=(unit @t)  (ask-url conf req)
-  ::  no url: an op we do not answer, or one missing its argument
-  ?~  url  (answer req %.n 0 'bad ask' ~)
-  ::  put the request, take the one answer, write the outcome beside it
-  ;<  resp=client-response:iris  bind:m  (query-provider req u.url)
-  =/  out  (response-outcome resp)
-  (answer req ok.out code.out err.out body.out)
-::  $request: a question's request, parsed into the fields the ops read.
-::  Keeps the raw json so the answer can store the question verbatim.
-::
-+$  request
-  $:  raw=json
-      op=@t
-      network=@t
-      address=@t
-      tx=@t
-      hash=@t
-      height=@t
-      txid=@t
-  ==
-::  +parse-request: a request json as the fields its op reads, the raw
-::  kept alongside. Absent or non-string fields read as '', which the ops
-::  treat as "not given".
-::
-++  parse-request
-  |=  jon=json
-  ^-  request
-  :*  jon
-      (~(dug jo:json-utils jon) /op so:dejs:format '')
-      (~(dug jo:json-utils jon) /network so:dejs:format '')
-      (~(dug jo:json-utils jon) /address so:dejs:format '')
-      (~(dug jo:json-utils jon) /tx so:dejs:format '')
-      (~(dug jo:json-utils jon) /hash so:dejs:format '')
-      (~(dug jo:json-utils jon) /height so:dejs:format '')
-      (~(dug jo:json-utils jon) /txid so:dejs:format '')
-  ==
-::  +ask-url: where to put a request, from the op it names and the
-::  provider configured for its network. ~ for an op we do not answer, or
-::  one missing the argument it needs.
-::
-::    The last four — a header by its hash, the hash at a height, the tip,
-::    and the merkle branch proving a txid sits in a block — are standard
-::    Esplora, answered by any provider.
-::
-++  ask-url
-  |=  [conf=json req=request]
-  ^-  (unit @t)
-  ::  the chain it names, main for anything we do not know
-  =/  =network  (fall ((soft network) network.req) %main)
-  ?+  op.req  ~
-    %address    ?:(=('' address.req) ~ `(addr-url:esp conf network address.req))
-    %utxo       ?:(=('' address.req) ~ `(utxo-url:esp conf network address.req))
-    %txs        ?:(=('' address.req) ~ `(txs-url:esp conf network address.req))
-    %price      `(price-url:esp conf)
-    %broadcast  ?:(=('' tx.req) ~ `(tx-url:esp conf network))
-    %header     ?:(=('' hash.req) ~ `(header-url:esp conf network hash.req))
-    %block-at   ?:(=('' height.req) ~ `(height-url:esp conf network height.req))
-    %tip        `(tip-url:esp conf network)
-    %blocks     ?:(=('' height.req) ~ `(blocks-url:esp conf network height.req))
-    %merkle     ?:(=('' txid.req) ~ `(merkle-url:esp conf network txid.req))
-  ==
-::  +ask-request: how to put it. A broadcast posts the raw transaction;
-::  everything else is a get.
-::
-++  ask-request
-  |=  [req=request url=@t]
-  ^-  request:http
-  ?.  =(%broadcast op.req)
-    [%'GET' url ~[['Accept' 'application/json']] ~]
-  [%'POST' url ~[['content-type' 'text/plain']] `(as-octs:mimes:html tx.req)]
+  ;<  conf=json  bind:m  (read:esp [%| 1 %& / %'config.json'])  :: which provider, per network
+  ;<  ~  bind:m  (send-request:io (to-http:esp conf req))        :: the one call out past the ship
+  ;<  resp=client-response:iris  bind:m  take-client-response:io :: its single response
+  (pure:m (response-outcome resp))                               :: reduced to the four fields above
 ::  +response-outcome: an iris response as the answer fields. A response that
-::  never finished, or finished with no body, is still an answer — ok and
+::  never finished, or finished with no body, is still an answer -- ok and
 ::  code say what happened. Json when the body parses, the raw text when it
 ::  does not: a broadcast answers with a bare txid, an error with a sentence.
 ::
@@ -323,80 +297,109 @@
   ?~  full-file.resp  [(lth code 300) code '' ~]
   =/  raw=@t  q.data.u.full-file.resp
   [(lth code 300) code '' `(fall (de:json:html raw) s+raw)]
-::  +answer: the outcome, written beside the request that asked for it.
-::  +stay:m, not a return: a fiber that finishes takes its grub with it
-::  unless the grub was gained, and the asker may still be reading.
+::  the manager side -- the answer materialized, the log kept, old ones reaped.
 ::
-++  answer
-  |=  [req=request ok=? code=@ud err=@t body=(unit json)]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ;<  now=@da  bind:m  get-time:io
-  ;<  ~  bind:m  (append-activity (activity-entry req ok code err now))
-  ;<  ~  bind:m  (replace:io (answer-json req ok code err body))
-  stay:m
-::  +answer-json: the outcome, with the request it answers kept in it.
+::  $answer: what a query fiber hands off -- the id, the request it answered,
+::  and the outcome.
 ::
-++  answer-json
-  |=  [req=request ok=? code=@ud err=@t body=(unit json)]
++$  answer
+  $:  id=@t
+      req=json
+      ok=?
+      code=@ud
+      err=@t
+      body=(unit json)
+  ==
+::  +parse-answer: a query fiber's poke as the answer it carries. ~ when it
+::  names no id.
+::
+++  parse-answer
+  |=  jon=json
+  ^-  (unit answer)
+  =/  id=@t  (~(dug jo:json-utils jon) /id so:dejs:format '')
+  ?:  =('' id)  ~
+  :-  ~
+  :*  id
+      (~(gut jo:json-utils jon) /request [%o ~])
+      (~(dug jo:json-utils jon) /ok bo:dejs:format %.n)
+      (~(dug jo:json-utils jon) /code ni:dejs:format 0)
+      (~(dug jo:json-utils jon) /error so:dejs:format '')
+      (~(get jo:json-utils jon) /body)
+  ==
+::  +response-json: the answer, with the request it answers kept in it, and
+::  the time it was materialized.
+::
+++  response-json
+  |=  [=answer now=@da]
   ^-  json
   %-  pairs:enjs:format
   :~  ['status' s+'done']
-      ['request' raw.req]
-      ['ok' b+ok]
-      ['code' (numb:enjs:format code)]
-      ['error' s+err]
-      ['body' (fall body ~)]
-  ==
-::  +activity-entry: the same outcome, as one line of the log.
-::
-++  activity-entry
-  |=  [req=request ok=? code=@ud err=@t now=@da]
-  ^-  json
-  %-  pairs:enjs:format
-  :~  ['op' s+op.req]
-      ['network' s+network.req]
-      ['ok' b+ok]
-      ['code' (numb:enjs:format code)]
-      ['error' s+err]
+      ['request' req.answer]
+      ['ok' b+ok.answer]
+      ['code' (numb:enjs:format code.answer)]
+      ['error' s+err.answer]
+      ['body' (fall body.answer ~)]
       ['at' s+(scot %da now)]
   ==
-::  +append-activity: one line per answered question, newest first,
+::  $entry: one line of the activity log -- an answered request reduced to
+::  what the page shows: the op, the network, the outcome, and when.
+::
++$  entry
+  $:  op=@t
+      network=@t
+      ok=?
+      code=@ud
+      err=@t
+      at=@da
+  ==
+::  +activity-entry: an answered request as a log entry.
+::
+++  activity-entry
+  |=  [=answer now=@da]
+  ^-  entry
+  :*  (~(get-string jo:json-utils req.answer) 'op')
+      (~(get-string jo:json-utils req.answer) 'network')
+      ok.answer
+      code.answer
+      err.answer
+      now
+  ==
+::  +entry-json: a log entry as json, for writing to the log.
+::
+++  entry-json
+  |=  =entry
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['op' s+op.entry]
+      ['network' s+network.entry]
+      ['ok' b+ok.entry]
+      ['code' (numb:enjs:format code.entry)]
+      ['error' s+err.entry]
+      ['at' s+(scot %da at.entry)]
+  ==
+::  +append-activity: one line per answered request, newest first,
 ::  capped at 200.
 ::
 ++  append-activity
-  |=  entry=json
+  |=  =entry
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
-  ::  prepend the entry to the log, newest first, capped at 200
   =/  =road:tarball  [%| 1 %& / %'activity.json']
-  ;<  cur=(unit json)  bind:m  (peek-as:io road ,json)
-  =/  kept=(list json)  (scag 200 `(list json)`[entry (log-entries cur)])
-  =/  new=json  (pairs:enjs:format ~[['entries' [%a kept]]])
-  (over:io road [[/ %json] new])
-::  +log-entries: the entries a log grub holds, ~ for an empty or absent one.
-::
-++  log-entries
-  |=  cur=(unit json)
-  ^-  (list json)
-  ?~  cur  ~
-  (~(dug jo:json-utils u.cur) /entries (ar:dejs:format same:dejs:format) ~)
-::
-::  /esplora status page - bound at /grubbery/esplora, served static.
-::
-::  +serve: hand each request the file it names. The page reads this nexus's
-::  state through the kernel's peek api; serving the files is all this does.
-::
-++  serve
-  |=  [=rail:tarball eyre-id=@ta]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ::  owner only; the page shows this nexus's own setup and queue
-  ;<  [src=@p req=inbound-request:eyre]  bind:m
-    (get-state-as:io ,[src=@p inbound-request:eyre])
-  ;<  our=@p  bind:m  get-our:io
-  ?.  =(src our)  (reply:web:nw eyre-id 403 'Forbidden')
-  ::  the path below the binding names the file
-  =/  [site=path args=quay:eyre]  (parse-url:http-utils url.request.req)
-  (serve-static:web:nw eyre-id (slag (lent `path`/grubbery/esplora) site))
+  ;<  cur=(unit json)  bind:m  (peek-as:io road ,json) :: current activity.json
+  ::  prepend the new entry to what the log holds, newest first, capped at 200
+  ::
+  %+  over:io  road
+  :-  [/ %json]
+  %-  pairs:enjs:format
+  :~  :-   'entries'
+      :-  %a
+      %+  scag  200
+      ^-  (list json)
+      :-  (entry-json entry)
+      ?~  cur  ~
+      %^    ~(dug jo:json-utils u.cur)
+          /entries
+        (ar:dejs:format same:dejs:format)
+      ~
+  ==
 --
