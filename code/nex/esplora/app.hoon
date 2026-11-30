@@ -16,17 +16,18 @@
 ::    responses.sig  the manager: materialize each answer as responses/<id>,
 ::                   an inert grub the caller reads. Cleanup lives here.
 ::
-::  A request is json:
+::  A request is json: an op and the arguments it needs. The full set is the
+::  +request type in the esp lib; a few shapes:
 ::
-::    {"op": "address"|"utxo"|"txs"|"price", "network": "main",
-::     "address": "bc1..."}
+::    {"op": "address", "network": "main", "address": "bc1..."}
+::    {"op": "price"}
 ::    {"op": "broadcast", "network": "main", "tx": "<hex>"}
 ::
 ::  An answer is the request kept beside its outcome, so neither the caller
 ::  nor the status page is left with a result it cannot attribute:
 ::
-::    responses/<id>.json  {"status": "done", "request": {...},
-::                          "ok": true, "code": 200, "body": <the provider>,
+::    responses/<id>.json  {"status": "done", "request": {...}, "ok": true,
+::                          "code": 200, "error": "", "body": <the provider>,
 ::                          "at": "~2026..."}
 ::
 ::  A caller keeps responses/<id>.json FIRST, before it exists, then pokes
@@ -109,6 +110,7 @@
       |=  =prod:fiber:nexus
       =/  m  (fiber:fiber:nexus ,~)
       ^-  process:fiber:nexus
+      =/  fc  ~(. fc [rail blot])   :: the on-file core, bound to this grub
       ?+    rail  stay:m
         ::  dispatch: a poke {id, req} opens a grub under queries/ which handles the request
         ::            and saves the response in responses/
@@ -136,17 +138,17 @@
         :: handle bad request
         ::
         ?~  req
-          (deliver-response id req-json %.n 0 'bad request' ~)
+          (deliver-response:fc id req-json %.n 0 'bad request' ~)
         :: the provider's outcome:
         ::  ok:   did it answer
         ::  code: the HTTP status code (e.g. 200, 404)
         ::  err:  any error
         ::  body: response content
         ::
-        ;<  [ok=? code=@ud err=@t body=(unit json)]  bind:m  (query-provider u.req)
+        ;<  [ok=? code=@ud err=@t body=(unit json)]  bind:m  (query-provider:fc u.req)
         :: hand the outcome to responses.sig to materialize and save
         ::
-        (deliver-response id req-json ok code err body)
+        (deliver-response:fc id req-json ok code err body)
         ::  the manager: take each result a query hands off, materialize it
         ::  as responses/<id> -- inert, the caller reads it -- and log it
         ::
@@ -172,7 +174,7 @@
         ;<  ~  bind:m  (over:io road [[/ %json] (response-json u.ans now)])
         :: append to a simple activity log visible in the frontend for convenience
         ::
-        ;<  ~  bind:m  (append-activity (activity-entry u.ans now))
+        ;<  ~  bind:m  (append-activity:fc (activity-entry u.ans now))
         $
         ::  bind the url and direct inbound HTTP requests to be handled in requests/
         ::
@@ -247,43 +249,81 @@
   ?:  |(=('' id) ?=(~ req))
     ~
   `[id u.req]
-::  +deliver-response: poke the answer to responses.sig, which materializes
-::  and saves it.
+::  +fc: the on-file fibers that reach a grub off their own case, so they
+::  need to know where they run. Its sample is `here`, the nexus-relative
+::  rail; +walk turns a lane into a road from here, the ups being the depth
+::  of here -- so the road is right wherever the fiber runs.
 ::
-++  deliver-response
-  |=  [id=@t req=json ok=? code=@ud err=@t body=(unit json)]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  %+  poke:io
-    [%| 1 %& / %'responses.sig']
-  :-  [/ %json]
-  %-  pairs:enjs:format
-  :~  ['id' s+id]
-      ['request' req]
-      ['ok' b+ok]
-      ['code' (numb:enjs:format code)]
-      ['error' s+err]
-      ['body' (fall body ~)]
-  ==
-::  +query-provider: run one request against the provider and return its
-::  outcome. The only place this nexus reaches past the ship -- it reads
-::  which provider config names, builds the HTTP call, puts it over iris,
-::  and reduces the one response to four fields:
-::
-::    ok    did the provider answer with a status the caller can trust (<300)
-::    code  the HTTP status it answered with, 0 if it never answered
-::    err   what went wrong when nothing usable came back, '' otherwise
-::    body  the answer -- parsed json, the raw text if it did not parse,
-::          or ~ when there was no body
-::
-++  query-provider
-  |=  req=request:esp
-  =/  m  (fiber:fiber:nexus ,[ok=? code=@ud err=@t body=(unit json)])
-  ^-  form:m
-  ;<  conf=json  bind:m  (read:esp [%| 1 %& / %'config.json'])  :: which provider, per network
-  ;<  ~  bind:m  (send-request:io (to-http:esp conf req))        :: the one call out past the ship
-  ;<  resp=client-response:iris  bind:m  take-client-response:io :: its single response
-  (pure:m (response-outcome resp))                               :: reduced to the four fields above
+++  fc
+  |_  [here=rail:tarball =blot:tarball]
+  ::  +walk: a road from here to a nexus-relative lane.
+  ::
+  ++  walk
+    |=  =lane:tarball
+    ^-  road:tarball
+    [%| (lent path.here) lane]
+  ::  +deliver-response: poke the answer to responses.sig, which materializes
+  ::  and saves it.
+  ::
+  ++  deliver-response
+    |=  [id=@t req=json ok=? code=@ud err=@t body=(unit json)]
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    %+  poke:io
+      (walk [%& / %'responses.sig'])
+    :-  [/ %json]
+    %-  pairs:enjs:format
+    :~  ['id' s+id]
+        ['request' req]
+        ['ok' b+ok]
+        ['code' (numb:enjs:format code)]
+        ['error' s+err]
+        ['body' (fall body ~)]
+    ==
+  ::  +query-provider: run one request against the provider and return its
+  ::  outcome. The only place this nexus reaches past the ship -- it reads
+  ::  which provider config names, builds the HTTP call, puts it over iris,
+  ::  and reduces the one response to four fields:
+  ::
+  ::    ok    did the provider answer with a status the caller can trust (<300)
+  ::    code  the HTTP status it answered with, 0 if it never answered
+  ::    err   what went wrong when nothing usable came back, '' otherwise
+  ::    body  the answer -- parsed json, the raw text if it did not parse,
+  ::          or ~ when there was no body
+  ::
+  ++  query-provider
+    |=  req=request:esp
+    =/  m  (fiber:fiber:nexus ,[ok=? code=@ud err=@t body=(unit json)])
+    ^-  form:m
+    ;<  conf=json  bind:m  (read:esp (walk [%& / %'config.json']))  :: which provider, per network
+    ;<  ~  bind:m  (send-request:io (to-http:esp conf req))         :: the one call out past the ship
+    ;<  resp=client-response:iris  bind:m  take-client-response:io  :: its single response
+    (pure:m (response-outcome resp))                                :: reduced to the four fields above
+  ::  +append-activity: one line per answered request, newest first,
+  ::  capped at 200.
+  ::
+  ++  append-activity
+    |=  =entry
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    =/  =road:tarball  (walk [%& / %'activity.json'])
+    ;<  cur=(unit json)  bind:m  (peek-as:io road ,json) :: current activity.json
+    ::  prepend the new entry to what the log holds, newest first, capped at 200
+    ::
+    %+  over:io  road
+    :-  [/ %json]
+    %-  pairs:enjs:format
+    :~  :-   'entries'
+        :-  %a
+        %+  scag  200                         :: keep 200 latest
+        ^-  (list json)
+        :-  (entry-json entry)                :: the new entry, at the front
+        ?~  cur  ~                            :: no log yet, empty list
+        %+  ~(dug jo:json-utils u.cur)        :: grab and parse content of "entries" with fallback
+          /entries
+        [(ar:dejs:format same:dejs:format) ~] :: parse as a list of json or fallback to empty
+    ==
+  --
 ::  +response-outcome: an iris response as the answer fields. A response that
 ::  never finished, or finished with no body, is still an answer -- ok and
 ::  code say what happened. Json when the body parses, the raw text when it
@@ -292,11 +332,14 @@
 ++  response-outcome
   |=  resp=client-response:iris
   ^-  [ok=? code=@ud err=@t body=(unit json)]
-  ?.  ?=(%finished -.resp)  [%.n 0 'no answer' ~]
+  ?.  ?=(%finished -.resp)
+    [%.n 0 'no answer' ~]
   =/  code=@ud  status-code.response-header.resp
-  ?~  full-file.resp  [(lth code 300) code '' ~]
+  =/  ok=?  (lth code 300) :: 200s are ok
+  ?~  full-file.resp
+    [ok code '' ~]
   =/  raw=@t  q.data.u.full-file.resp
-  [(lth code 300) code '' `(fall (de:json:html raw) s+raw)]
+  [ok code '' `(fall (de:json:html raw) s+raw)]
 ::  the manager side -- the answer materialized, the log kept, old ones reaped.
 ::
 ::  $answer: what a query fiber hands off -- the id, the request it answered,
@@ -376,30 +419,5 @@
       ['code' (numb:enjs:format code.entry)]
       ['error' s+err.entry]
       ['at' s+(scot %da at.entry)]
-  ==
-::  +append-activity: one line per answered request, newest first,
-::  capped at 200.
-::
-++  append-activity
-  |=  =entry
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  =/  =road:tarball  [%| 1 %& / %'activity.json']
-  ;<  cur=(unit json)  bind:m  (peek-as:io road ,json) :: current activity.json
-  ::  prepend the new entry to what the log holds, newest first, capped at 200
-  ::
-  %+  over:io  road
-  :-  [/ %json]
-  %-  pairs:enjs:format
-  :~  :-   'entries'
-      :-  %a
-      %+  scag  200
-      ^-  (list json)
-      :-  (entry-json entry)
-      ?~  cur  ~
-      %^    ~(dug jo:json-utils u.cur)
-          /entries
-        (ar:dejs:format same:dejs:format)
-      ~
   ==
 --
