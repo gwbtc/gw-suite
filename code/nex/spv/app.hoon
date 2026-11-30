@@ -23,18 +23,35 @@
 ::  SPV never could. It turns "believe everything" into "can only be
 ::  lied to by omission", which is the upgrade on offer.
 ::
-/<  spv      /lib/bitcoin-spv.hoon
-/<  bsv      /lib/sur/bitcoin-spv.hoon
-/<  wt       /lib/wallet-types.hoon
-/<  esp      /lib/wallet/esplora.hoon
-/<  nw       /lib/nexus-web.hoon
-/<  sh       /lib/shell.hoon
-/<  nex-tools  /lib/tools.hoon
-/&  bundle     /lib/spv-bundle/
-/<  ui-html  ./index.html
-/<  ui-js    ./app.js
-/<  ui-css   ./style.css
-/<  ui-icon  ./icon.svg
+::  the verifier and the types it reasons with
+::
+/<  spv  /lib/bitcoin-spv.hoon      ::  parse, hash and check a header against its target
+/<  bsv  /lib/sur/bitcoin-spv.hoon  ::  its types -- the verified chain, a header
+/<  wt   /lib/wallet-types.hoon     ::  the network type
+::  the chain service it learns from, never trusting the answer
+::
+/<  esp  /lib/wallet/esplora.hoon   ::  how to ask @esplora
+::  serving the status page, under the grant the shell gave it
+::
+/<  nw   /lib/nexus-web.hoon        ::  read a request, send a json reply
+/<  sh   /lib/shell.hoon            ::  here:sh -- the root the grant put us at
+::  its tools, reachable over mcp
+::
+/<  tools   /lib/tools.hoon   ::  the tools framework
+/&  bundle  /lib/spv-bundle/  ::  the tools themselves
+::  the status page
+::
+/<  ui-html  ./index.html  ::  the page
+/<  ui-js    ./app.js      ::  what it does
+/<  ui-css   ./style.css   ::  how it looks
+/<  ui-icon  ./icon.svg    ::  the tile icon
+::  the json this nexus ships - the name it answers to, its tile, the chain
+::  it starts following, and the roads it asks for. Each is the file beside it.
+::
+/&  link-mime    ./link.json    ::  the name it answers to, for /sys/link
+/&  tile-mime    ./tile.json    ::  its launcher tile
+/&  config-mime  ./config.json  ::  which chain to follow, and how far back
+/&  weir-mime    ./weir.json    ::  the roads it asks for, and why
 =,  bsv
 =,  wt
 =<  ^-  nexus:nexus
@@ -42,58 +59,43 @@
     ++  on-load
       |=  =ball:tarball
       ^-  bole:tarball
-      =/  weir-json=json
-        =/  line
-          |=([r=@t w=@t] `json`(pairs:enjs:format ~[['road' s+r] ['why' s+w]]))
-        %-  pairs:enjs:format
-        :~  :-  'poke'
-            :-  %a
-            :~  (line '/sys/bowl.sig' 'the entropy each question to the chain service is tagged with')
-                (line '/sys/behn/' 'pace the sync so a provider is not hammered')
-                (line '/sys/eyre/' 'bind /grubbery/spv and serve the status page')
-                (line '@esplora/main.sig' 'ask the chain service for blocks and headers')
-            ==
-            :-  'peek'
-            :-  %a
-            :~  (line '@esplora/ask/' 'read the answers to its own questions')
-                (line '/sys/link/' 'find itself by name, @spv, from its tools')
-            ==
-            :-  'make'
-            :-  %a
-            :~  (line '@esplora/ask/' 'clear its own questions once read')
-            ==
-        ==
       %+  spin:loader  ball
       :~  (manifest:loader 0)
-          [%over %& [/ %'link.json'] [[/ %json] link-json]]
-          [%over %& [/ %'weir.json'] [[/ %json] weir-json]]
-          [%over %& [/ %'icon.svg'] [[/ %mime] ui-icon]]
-          [%over %& [/ %'index.html'] [[/ %mime] ui-html]]
-          [%over %& [/ %'app.js'] [[/ %mime] ui-js]]
-          [%over %& [/ %'style.css'] [[/ %mime] ui-css]]
-          [%over %& [/ %'tile.json'] [[/ %json] tile-json]]
-          ::  which chain to follow, and how far back to start. The
-          ::  checkpoint is a claim this ship makes -- below it nothing
-          ::  is verified -- so how deep it sits is a policy, not a
-          ::  constant. 1008 blocks is about a week.
-          ::  grant.json: the shell writes it on approval, and a reload
-          ::  keeps only what is listed here -- so it is listed, or the
-          ::  sync reads "not granted" after every reload for ever
-          [%stay %& [/ %'grant.json']]
-          [%fall %& [/ %'config.json'] [[/ %json] init-config]]
-          [%fall %& [/ %'chain.spv_chain'] [[/spv %chain] *(map network spv-chain)]]
-          [%fall %& [/ %'status.json'] [[/ %json] [%o ~]]]
-          ::  the same lifecycle-grub protocol @esplora answers on, so an
-          ::  asker uses one arm for both: keep ask/<id>.json, poke
-          ::  main.sig, read on news, drop.
-          [%over %& [/ %'main.sig'] [[/ %sig] ~]]
-          [%fall %| /ask empty-dir:loader]
-          [%over %& [/ %'sync.sig'] [[/ %sig] ~]]
-          [%over %& [/ %'web.sig'] [[/ %sig] ~]]
+          ::  following the chain: config says which, the loop seats
+          ::  verified headers, status.json is what a reader can see
+          ::
+          [%fall %& [/ %'config.json'] [[/ %json] (as-json:loader config-mime)]]  ::  which chain, and how deep the checkpoint sits
+          [%over %& [/ %'sync.sig'] [[/ %sig] ~]]                          ::  the loop that follows the chain
+          [%fall %& [/ %'chain.spv_chain'] [[/spv %chain] *(map network spv-chain)]]  ::  the verified headers, per network
+          [%fall %& [/ %'status.json'] [[/ %json] [%o ~]]]                ::  the chain, readable without the mark
+          ::  answering "is this in a block I verified?": dispatch opens a
+          ::  query, the verifier answers it, the manager keeps the answer
+          ::
+          [%over %& [/ %'main.sig'] [[/ %sig] ~]]                          ::  dispatch: takes the pokes that open a query
+          [%fall %| /queries empty-dir:loader]                            ::  one transient fiber per in-flight verification, evaporates when answered
+          [%over %& [/ %'responses.sig'] [[/ %sig] ~]]                    ::  the manager: materializes each verdict as an inert answer
+          [%fall %| /responses empty-dir:loader]                          ::  the verdict per query id, inert, read by the caller
+          ::  the status page, and its name and tile in the launcher
+          ::
+          [%over %& [/ %'index.html'] [[/ %mime] ui-html]]                ::  the page
+          [%over %& [/ %'app.js'] [[/ %mime] ui-js]]                      ::  what it does
+          [%over %& [/ %'style.css'] [[/ %mime] ui-css]]                  ::  how it looks
+          [%over %& [/ %'icon.svg'] [[/ %mime] ui-icon]]                  ::  the tile icon
+          [%over %& [/ %'tile.json'] [[/ %json] (as-json:loader tile-mime)]]  ::  its launcher tile
+          [%over %& [/ %'link.json'] [[/ %json] (as-json:loader link-mime)]]  ::  the name it answers to, for /sys/link
+          [%over %& [/ %'web.sig'] [[/ %sig] ~]]                          ::  the page's http binding
+          [%fall %| /requests empty-dir:loader]                          ::  one fiber per inbound http request
           ::  its tools, reachable over mcp the way the wallet's are:
           ::  call_tool with path=/apps/<app>/tools
-          [%over %| /tools (seed-tools:nex-tools bundle)]
-          [%fall %| /requests empty-dir:loader]
+          ::
+          [%over %| /tools (seed-tools:tools bundle)]                     ::  the tools, seeded from the bundle
+          ::  the roads it asks for, and what the shell granted. grant.json
+          ::  is %stay, not %fall: a reload keeps only what the bole lists,
+          ::  so listing it preserves the grant -- drop the row and the
+          ::  sync reads "not granted" after every reload for ever
+          ::
+          [%over %& [/ %'weir.json'] [[/ %json] (as-json:loader weir-mime)]]  ::  the roads it asks for, and why
+          [%stay %& [/ %'grant.json']]                                   ::  what the shell wrote on approval
       ==
     ::
     ++  on-file
@@ -102,47 +104,87 @@
       |=  =prod:fiber:nexus
       =/  m  (fiber:fiber:nexus ,~)
       ^-  process:fiber:nexus
+      =/  fc  ~(. fc [rail blot])   ::  the on-file core, bound to this grub
       ?+    rail  stay:m
+        ::  dispatch: a poke {id, req} opens a query under queries/, which
+        ::  verifies it and hands the verdict to responses.sig. A
+        ::  {op: 'reset'} poke discards the chain instead of opening one.
+        ::
           [~ %'main.sig']
-        ;<  ~  bind:m  (rise-wait:io prod "%spv/main: failed")
-        main-loop
-          [[%ask ~] @]
-        ;<  ~  bind:m  (rise-wait:io prod "%spv/ask: failed")
-        (run-verify rail)
-          [~ %'sync.sig']
-        ;<  ~  bind:m  (rise-wait:io prod "%spv/sync: failed")
-        (sync-loop rail)
+        |-
+        ;<  act=(unit action)  bind:m  take-action
+        ?~  act  $
+        ?-    -.u.act
+          ::  reset: forget the chain and build it again. Not a convenience
+          ::  -- when what counts as verified changes, every conclusion
+          ::  drawn under the old rule is void, and keeping it would claim
+          ::  work that was never done.
+          ::
+            %reset
+          ;<  ~  bind:m  discard-chain:fc
+          $
+          :: handle the request as a grub under queries/
+          ::
+            %query
+          =/  =road:tarball  (cord-to-road:tarball (crip "./queries/{(trip id.u.act)}.json"))
+          =/  content=json  (pairs:enjs:format ~[['id' s+id.u.act] ['req' req.u.act]])
+          ;<  ~  bind:m  (make:io road |+[[[/ %json] content] ~])
+          $
+        ==
+        ::  answer one query and hand the verdict to responses.sig, then
+        ::  evaporate -- the manager keeps the answer, not this fiber
+        ::
+          [[%queries ~] @]
+        :: extract the id and request this grub holds
+        ::
+        ;<  own=json  bind:m  (get-state-as:io ,json)
+        =/  id=@t  (~(get-string jo:json-utils own) 'id')
+        =/  req=json  (~(get-object jo:json-utils own) 'req')
+        =/  q=(unit question)  (parse-question req)
+        :: handle bad question
+        ::
+        ?~  q
+          (deliver-response:fc id req [%.n 'not a question I know' ~])
+        :: handle known questions
+        ::
+        ?-  -.u.q
+            %verify
+          ;<  =verdict  bind:m  (verify-tx:fc txid.u.q)
+          (deliver-response:fc id req verdict)
+        ==
+          ::  the manager: take each verdict a query hands off and materialize
+          ::  it as responses/<id> -- inert, the caller reads it
+          ::
+          [~ %'responses.sig']
+        |-
+        ;<  [=from:fiber:nexus =sage:tarball]  bind:m  take-poke-from:io
+        :: ignore non-json
+        ::
+        ?.  =([/ %json] p.sage)  ~&(>>> [%spv-responses-bad-poke mark=p.sage from=from] $)
+        =/  ans=(unit answer)  (parse-answer !<(json q.sage))
+        ?~  ans  ~&(>>> "%spv-responses: verdict malformed" $) :: ignore malformed
+        :: get timestamp to inform the response
+        ::
+        ;<  now=@da  bind:m  get-time:io
+        :: materialize the result as responses/<id>.json
+        ::
+        =/  =road:tarball  (cord-to-road:tarball (crip "./responses/{(trip id.u.ans)}.json"))
+        ;<  ~  bind:m  (over:io road [[/ %json] (response-json u.ans now)])
+        $
+        ::  bind the url and direct inbound HTTP requests to be handled in requests/
+        ::
           [~ %'web.sig']
-        ;<  ~  bind:m  (rise-wait:io prod "%spv/web: failed")
         ;<  ~  bind:m  (bind-http-self:io [~ /grubbery/spv])
         http-dispatch:io
+        ::
           [[%requests ~] @]
-        ;<  ~  bind:m  (rise-wait:io prod "%spv/req: failed")
         (serve rail name.rail)
+        ::
+          [~ %'sync.sig']
+        (sync-loop rail)
       ==
     --
 |%
-++  link-json
-  ^-  json
-  %-  pairs:enjs:format
-  :~  ['name' s+'spv']
-      ['description' s+'the chain, verified rather than believed']
-  ==
-++  init-config
-  ^-  json
-  %-  pairs:enjs:format
-  :~  ['network' s+'main']
-      ['lookback' (numb:enjs:format 1.008)]
-  ==
-++  tile-json
-  ^-  json
-  %-  pairs:enjs:format
-  :~  title+s+'SPV'
-      info+s+'headers, checked not trusted.'
-      color+s+'#1d2b1f'
-      href+s+'/grubbery/spv'
-      kind+s+'utility'
-  ==
 ::  +sync-loop: follow the chain, verifying every step.
 ::
 ::  Each pass: find where we are, ask @esplora for the next ten blocks,
@@ -266,96 +308,185 @@
   =/  final=block-header:spv
     checked(cumulative-work (calculate-cumulative-work:spv parent work))
   $(c c(headers (add-header-to-chain:spv final parent headers.c)), rows t.rows)
-::  +main-loop: open a question, the way @esplora does. The asker names
-::  the id so it can keep the road before there is anything there.
+::  $action: what a poke asks main.sig to do -- open a query, or discard the
+::  chain. On a query the caller names the id, so it can hold the
+::  responses/<id> road and watch for the answer before the grub exists.
 ::
-++  main-loop
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  |-
-  ;<  [=from:fiber:nexus =sage:tarball]  bind:m  take-poke-from:io
-  ?.  =([/ %json] p.sage)
-    ~&  >>>  [%spv-unrecognized-poke mark=p.sage from=from]
-    $
-  =/  jon=json  (fall (mole |.(!<(json q.sage))) *json)
++$  action
+  $%  [%reset ~]
+      [%query id=@t req=json]
+  ==
+::  +parse-action: a poke's json as the action it asks for. ~ when it names no
+::  id or no request, the only thing we can see is wrong from here. A 'reset'
+::  op is the discard; anything else opens a query.
+::
+++  parse-action
+  |=  jon=json
+  ^-  (unit action)
   =/  id=@t  (~(get-string jo:json-utils jon) 'id')
   =/  req=(unit json)  (~(get-field jo:json-utils jon) 'req')
   ?:  |(=('' id) ?=(~ req))
+    ~
+  ?:  =('reset' (~(get-string jo:json-utils u.req) 'op'))
+    `[%reset ~]
+  `[%query id u.req]
+::  +take-action: the next action a poke asks for, or ~ for a poke that is not
+::  one -- the wrong mark, or json with no id or request. A rejected poke is
+::  logged and skipped, never answered.
+::
+++  take-action
+  =/  m  (fiber:fiber:nexus ,(unit action))
+  ^-  form:m
+  ;<  [=from:fiber:nexus =sage:tarball]  bind:m  take-poke-from:io
+  ?.  =([/ %json] p.sage)
+    ~&  >>>  [%spv-unrecognized-poke mark=p.sage from=from]
+    (pure:m ~)
+  =/  act=(unit action)  (parse-action !<(json q.sage))
+  ?~  act
     ~&  >>>  "%spv: poke missing id or req"
-    $
-  ::  reset: forget the chain and build it again. Not a convenience --
-  ::  when what counts as verified changes, every conclusion drawn under
-  ::  the old rule is void, and keeping it would be claiming work that
-  ::  was never done.
-  ?:  =('reset' (~(get-string jo:json-utils (~(get-object jo:json-utils jon) 'req')) 'op'))
-    ::  './' -- our OWN directory. main.sig sits at the nexus root, so
-    ::  [%| 1 ...] from here points at the desk above us, not at us.
+    (pure:m ~)
+  (pure:m act)
+::  $question: what a caller can ask of the verified chain. Verification --
+::  is this txid in a block we verified? -- is the first; others (a tx's
+::  confirmation depth, a header at a height) answer off the same chain.
+::
++$  question
+  $%  [%verify txid=@t]
+  ==
+::  +parse-question: a query's req as the question it asks, named by its op, or
+::  ~ for an op we do not answer.
+::
+++  parse-question
+  |=  req=json
+  ^-  (unit question)
+  ?+    (~(get-string jo:json-utils req) 'op')  ~
+      %verify
+    `[%verify (~(get-string jo:json-utils req) 'txid')]
+  ==
+::  $verdict: what the verifier concludes about a transaction -- whether it
+::  sits in a block this ship verified, why, and at what height if known.
+::
++$  verdict  [verified=? why=@t height=(unit @ud)]
+::  +fc: the on-file fibers that reach a grub off their own case, so they
+::  need to know where they run. Its sample is `here`, the nexus-relative
+::  rail; +walk turns a lane into a road from here, the ups being the depth
+::  of here -- so the road is right wherever the fiber runs.
+::
+++  fc
+  |_  [here=rail:tarball =blot:tarball]
+  ::  +walk: a road from here to a nexus-relative lane.
+  ::
+  ++  walk
+    |=  =lane:tarball
+    ^-  road:tarball
+    [%| (lent path.here) lane]
+  ::  +discard-chain: forget the chain and say so. Writes the empty chain and
+  ::  a 'reset' status; the sync picks it up and rebuilds from the checkpoint.
+  ::
+  ++  discard-chain
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
     ;<  ~  bind:m
-      %+  put:io  (cord-to-road:tarball './chain.spv_chain')
+      %+  put:io  (walk [%& / %'chain.spv_chain'])
       [[/spv %chain] *(map network spv-chain)]
     ;<  now=@da  bind:m  get-time:io
-    ;<  ~  bind:m
-      %+  put:io  (cord-to-road:tarball './status.json')
-      :-  [/ %json]
-      %-  pairs:enjs:format
-      :~  ['state' s+'reset']
-          ['why' s+'chain discarded, syncing again']
-          ['at' s+(scot %da now)]
-      ==
-    $
-  =/  =road:tarball  (cord-to-road:tarball (crip "./ask/{(trip id)}.json"))
-  =/  content=json
-    (pairs:enjs:format ~[['status' s+'pending'] ['request' u.req]])
-  ;<  ~  bind:m  (make:io road |+[[[/ %json] content] ~])
-  ;<  ~  bind:m  (gain:io road %.y)
-  $
-::  +run-verify: is this transaction really in the chain?
-::
-::  Ask @esplora for the merkle branch, then check it against a header
-::  WE verified -- not against anything the provider says about the
-::  block. If the branch folds up to the merkle root of our own header
-::  at that height, the transaction is in a block that cost real work to
-::  make. If we do not hold a header at that height, we say so rather
-::  than guessing: outside the verified span is not the same as false.
-::
-++  run-verify
-  |=  =rail:tarball
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ;<  own=json  bind:m  (get-state-as:io ,json)
-  ?.  =('pending' (~(get-string jo:json-utils own) 'status'))  stay:m
-  =/  req=json  (~(get-object jo:json-utils own) 'request')
-  =/  txid=@t  (~(get-string jo:json-utils req) 'txid')
-  ?:  =('' txid)  (answer req %.n 'no txid given' ~)
-  ;<  conf=json  bind:m  (read-json (nex-road:io rail [%& / %'config.json']))
-  =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
-  ;<  where=(unit path)  bind:m
-    (esplora-base (nex-road:io rail [%& / %'grant.json']))
-  ?~  where  (answer req %.n 'no road to the chain service' ~)
-  ;<  proof=json  bind:m  (ask-body u.where (merkle:question:esp net txid))
-  ?.  ?=([%o *] proof)  (answer req %.n 'the chain service has no proof for it' ~)
-  =/  height=@ud  (~(get-number jo:json-utils proof) 'block_height' 0)
-  =/  pos=@ud  (~(get-number jo:json-utils proof) 'pos' 0)
-  =/  branch=(list @t)
-    =/  br=(unit json)  (~(get-field jo:json-utils proof) 'merkle')
-    ?.  ?=([~ %a *] br)  ~
-    (murn p.u.br |=(j=json ?:(?=([%s *] j) `p.j ~)))
-  ;<  chains=(map network spv-chain)  bind:m
-    (read-chain (nex-road:io rail [%& / %'chain.spv_chain']))
-  =/  c=spv-chain  (fall (~(get by chains) net) *spv-chain)
-  =/  mine=(unit block-header)  (header-at c height)
-  ?~  mine
-    %:  answer
-      req
-      %.n
-      (crip "block {(a-co:co height)} is outside the span this ship has verified")
-      `height
+    %+  put:io  (walk [%& / %'status.json'])
+    :-  [/ %json]
+    %-  pairs:enjs:format
+    :~  ['state' s+'reset']
+        ['why' s+'chain discarded, syncing again']
+        ['at' s+(scot %da now)]
     ==
-  =/  root=@t  (to-cord:hxb:bcu:spv [32 `@ux`merkle-root.u.mine])
-  =/  good=?  (verify-merkle-proof:spv txid branch pos root)
-  ?.  good
-    (answer req %.n 'the merkle branch does not fold to our header' `height)
-  (answer req %.y 'in a block this ship verified' `height)
+  ::  +verify-tx: is this transaction really in the chain?
+  ::
+  ::  Ask @esplora for the merkle branch, then check it against a header WE
+  ::  verified -- not against anything the provider says about the block. If
+  ::  the branch folds up to the merkle root of our own header at that
+  ::  height, the transaction is in a block that cost real work to make. If
+  ::  we do not hold a header at that height, we say so rather than guessing:
+  ::  outside the verified span is not the same as false.
+  ::
+  ++  verify-tx
+    |=  txid=@t
+    =/  m  (fiber:fiber:nexus ,verdict)
+    ^-  form:m
+    ?:  =('' txid)  (pure:m [%.n 'no txid given' ~])
+    ;<  conf=json  bind:m  (read-json (walk [%& / %'config.json']))
+    =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
+    ;<  where=(unit path)  bind:m  (esplora-base (walk [%& / %'grant.json']))
+    ?~  where  (pure:m [%.n 'no road to the chain service' ~])
+    ;<  proof=json  bind:m  (ask-body u.where (merkle:question:esp net txid))
+    ?.  ?=([%o *] proof)  (pure:m [%.n 'the chain service has no proof for it' ~])
+    =/  height=@ud  (~(get-number jo:json-utils proof) 'block_height' 0)
+    =/  pos=@ud  (~(get-number jo:json-utils proof) 'pos' 0)
+    =/  branch=(list @t)
+      =/  br=(unit json)  (~(get-field jo:json-utils proof) 'merkle')
+      ?.  ?=([~ %a *] br)  ~
+      (murn p.u.br |=(j=json ?:(?=([%s *] j) `p.j ~)))
+    ;<  chains=(map network spv-chain)  bind:m  (read-chain (walk [%& / %'chain.spv_chain']))
+    =/  c=spv-chain  (fall (~(get by chains) net) *spv-chain)
+    =/  mine=(unit block-header)  (header-at c height)
+    ?~  mine
+      (pure:m [%.n (crip "block {(a-co:co height)} is outside the span this ship has verified") `height])
+    =/  root=@t  (to-cord:hxb:bcu:spv [32 `@ux`merkle-root.u.mine])
+    ?.  (verify-merkle-proof:spv txid branch pos root)
+      (pure:m [%.n 'the merkle branch does not fold to our header' `height])
+    (pure:m [%.y 'in a block this ship verified' `height])
+  ::  +deliver-response: poke the verdict to responses.sig, which
+  ::  materializes and saves it.
+  ::
+  ++  deliver-response
+    |=  [id=@t req=json =verdict]
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    %+  poke:io  (walk [%& / %'responses.sig'])
+    :-  [/ %json]
+    %-  pairs:enjs:format
+    :~  ['id' s+id]
+        ['request' req]
+        ['verified' b+verified.verdict]
+        ['why' s+why.verdict]
+        ['height' ?~(height.verdict ~ (numb:enjs:format u.height.verdict))]
+    ==
+  --
+::  $answer: what a query fiber hands off -- the id, the request it answered,
+::  and the verdict.
+::
++$  answer  [id=@t req=json =verdict]
+::  +parse-answer: a query fiber's poke as the answer it carries. ~ when it
+::  names no id.
+::
+++  parse-answer
+  |=  jon=json
+  ^-  (unit answer)
+  =/  id=@t  (~(get-string jo:json-utils jon) 'id')
+  ?:  =('' id)  ~
+  =/  height=(unit @ud)
+    =/  h=(unit json)  (~(get-field jo:json-utils jon) 'height')
+    ?~  h  ~
+    ?.  ?=([%n *] u.h)  ~
+    (rush p.u.h dem)
+  =/  =verdict
+    :+  (~(get-bool jo:json-utils jon) 'verified' %.n)
+      (~(get-string jo:json-utils jon) 'why')
+    height
+  `[id (~(get-object jo:json-utils jon) 'request') verdict]
+::  +response-json: the verdict as the inert answer the caller reads, with
+::  the request it answers and the time it was materialized.
+::
+++  response-json
+  |=  [=answer now=@da]
+  ^-  json
+  =/  v  verdict.answer
+  %-  pairs:enjs:format
+  :~  ['status' s+'done']
+      ['request' req.answer]
+      ['ok' b+%.y]
+      ['verified' b+verified.v]
+      ['why' s+why.v]
+      ['height' ?~(height.v ~ (numb:enjs:format u.height.v))]
+      ['at' s+(scot %da now)]
+  ==
 ::  +header-page: one page of the chain, newest first.
 ::
 ::  Sorted by height descending and sliced, which is enough for a few
@@ -394,25 +525,6 @@
   ?~  hs  ~
   ?:  =(height height.q.i.hs)  `q.i.hs
   $(hs t.hs)
-::  +answer: the verdict, written beside the question that asked for it
-::
-++  answer
-  |=  [req=json ok=? why=@t height=(unit @ud)]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ;<  now=@da  bind:m  get-time:io
-  =/  out=json
-    %-  pairs:enjs:format
-    :~  ['status' s+'done']
-        ['request' req]
-        ['ok' b+%.y]
-        ['verified' b+ok]
-        ['why' s+why]
-        ['height' ?~(height ~ (numb:enjs:format u.height))]
-        ['at' s+(scot %da now)]
-    ==
-  ;<  ~  bind:m  (replace:io out)
-  stay:m
 ::  +ascending-above: a block listing comes back newest first and
 ::  contiguous, so flipping it is the sort. Drops anything at or below
 ::  what we already hold, which is how a batch overlapping our tip is

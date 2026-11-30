@@ -77,14 +77,13 @@
             :~  ::  the exact tree it reads, with the TRAILING SLASH that
                 ::  makes it a tree: a bare '@esplora' grants the grub at
                 ::  that path, while '@esplora/' resolves to nothing at all
-                (line '@esplora/ask/' 'follow and read the answers to its own questions')
+                (line '@esplora/responses/' 'follow and read the answers it keeps for us')
                 (line '@spv/ask/' 'read the verdicts it asked @spv for')
                 (line '/sys/link/' 'find itself by name, @wallet, from its procs and its tools')
             ==
             :-  'make'
             :-  %a
-            :~  (line '@esplora/ask/' 'clear its own questions once it has read the answers')
-                (line '@spv/ask/' 'clear its own questions once it has read the verdicts')
+            :~  (line '@spv/ask/' 'clear its own questions once it has read the verdicts')
             ==
         ==
       ::  tools added at runtime survive a reload: only /code/lib/tools of

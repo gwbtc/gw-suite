@@ -48,7 +48,6 @@
 ::
 /<  wt          /lib/wallet-types.hoon    ::  the shapes a chain answer comes back in
 /<  esp         /lib/wallet/esplora.hoon  ::  which provider answers, and how to ask it
-::
 ::  the status page - its assets. The page reads this nexus's state through
 ::  the kernel's peek api; this nexus only hands it the files.
 ::
@@ -56,7 +55,6 @@
 /<  ui-js    ./app.js      ::  what it does
 /<  ui-css   ./style.css   ::  how it looks
 /<  ui-icon  ./icon.svg    ::  its tile icon
-::
 ::  the json this nexus ships - the name it answers to, its tile, the roads
 ::  it asks for, and the log it starts empty. Each is the file beside it.
 ::
@@ -65,6 +63,7 @@
 /&  weir-mime      ./weir.json      ::  the roads it asks for, and why
 /&  activity-mime  ./activity.json  ::  the log it starts empty
 =,  wt
+::
 =<  ^-  nexus:nexus
     |%
     ++  on-load
@@ -119,8 +118,7 @@
         |-
         ;<  q=(unit query)  bind:m  take-query :: parse input as a request
         ?~  q  $                               :: ignore non-requests
-        :: open it under queries/ as a transient grub -- not gained, so it
-        :: evaporates once answered
+        :: handle the request as a grub under queries/
         ::
         =/  =road:tarball  (cord-to-road:tarball (crip "./queries/{(trip id.u.q)}.json"))
         =/  content=json  (pairs:enjs:format ~[['id' s+id.u.q] ['req' req.u.q]])
@@ -162,13 +160,14 @@
         |-
         ;<  [=from:fiber:nexus =sage:tarball]  bind:m  take-poke-from:io
         :: ignore non-json
+        ::
         ?.  =([/ %json] p.sage)  ~&(>>> [%esplora-responses-bad-poke mark=p.sage from=from] $)
         =/  ans=(unit answer)  (parse-answer !<(json q.sage))
         ?~  ans  ~&(>>> "%esplora-responses: response malformed" $) :: ignore malformed
         :: get timestamp to inform the response and the activity log
         ::
         ;<  now=@da  bind:m  get-time:io
-        :: materialize the result as responses/<id>
+        :: materialize the result as responses/<id>.json
         ::
         =/  =road:tarball  (cord-to-road:tarball (crip "./responses/{(trip id.u.ans)}.json"))
         ;<  ~  bind:m  (over:io road [[/ %json] (response-json u.ans now)])
