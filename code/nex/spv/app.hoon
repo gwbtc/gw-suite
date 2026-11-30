@@ -188,86 +188,82 @@
             [%api %headers ~]  (headers:fc name.rail args)
             [%api %status ~]   (status:fc name.rail)
         ==
+        ::  follow the chain: each pass finds where we are, asks @esplora for
+        ::  the next batch, verifies and seats what links, and backs off when
+        ::  it cannot proceed -- a gap in a chain is not a chain
         ::
           [~ %'sync.sig']
-        (sync-loop rail)
+        |-
+        ::  orient: which chain we follow, and the headers we hold for it
+        ::
+        ;<  conf=json  bind:m  (read-json (walk:fc [%& / %'config.json']))
+        =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
+        ;<  chains=(map network spv-chain)  bind:m  (read-chain (walk:fc [%& / %'chain.spv_chain']))
+        =/  c=spv-chain  (fall (~(get by chains) net) *spv-chain)
+        ::  reach the chain service and read its tip
+        ::
+        ;<  where=(unit path)  bind:m  esplora-base:fc
+        ?~  where
+          ;<  ~  bind:m  (stall:fc net 'waiting for @esplora to be granted' ~m1)
+          $
+        ;<  tip=(unit @ud)  bind:m  (ask-tip u.where net)
+        ?~  tip
+          ;<  ~  bind:m  (stall:fc net 'cannot reach the chain service' ~m1)
+          $
+        ::  anchor: on the first run, plant the checkpoint `lookback` below the
+        ::  tip -- the oldest block this ship will ever vouch for
+        ::
+        ?:  =(0 checkpoint-height.c)
+          =/  lookback=@ud  (~(get-number jo:json-utils conf) 'lookback' 1.008)
+          ;<  planted=(each spv-chain @t)  bind:m  (plant-checkpoint u.where net c u.tip lookback)
+          ?:  ?=(%| -.planted)
+            ;<  ~  bind:m  (stall:fc net p.planted ~m1)
+            $
+          ;<  ~  bind:m  (save-chain:fc net chains p.planted)
+          $
+        ::  advance: rest if we hold up to the tip, else seat the next batch
+        ::
+        =/  have=@ud  (highest c)
+        ?:  (gte have u.tip)
+          ;<  ~  bind:m  (mark:fc net have u.tip)
+          ;<  ~  bind:m  (sleep:io ~m5)
+          $
+        ;<  seated=(each spv-chain @t)  bind:m  (fetch-and-seat u.where net c have u.tip)
+        ?:  ?=(%| -.seated)
+          ;<  ~  bind:m  (stall:fc net p.seated ~m5)
+          $
+        ;<  ~  bind:m  (save-chain:fc net chains p.seated)
+        ;<  ~  bind:m  (mark:fc net (highest p.seated) u.tip)
+        ;<  ~  bind:m  (sleep:io ~s1)
+        $
       ==
     --
 |%
-::  +sync-loop: follow the chain, verifying every step.
+::  +plant-checkpoint: the oldest block this ship will vouch for -- `lookback`
+::  below the tip. Reads its hash from @esplora; every header verified later
+::  must chain back to it. Returns the seeded chain, or why it could not.
 ::
-::  Each pass: find where we are, ask @esplora for the next ten blocks,
-::  rebuild and check each one, seat the ones that link. When there is
-::  nothing left to fetch it sleeps and asks again. A batch that fails
-::  to verify stops the sync and records why rather than skipping it --
-::  a gap in a chain is not a chain.
-::
-++  sync-loop
-  |=  =rail:tarball
-  =/  m  (fiber:fiber:nexus ,~)
+++  plant-checkpoint
+  |=  [where=path =network c=spv-chain tip=@ud lookback=@ud]
+  =/  m  (fiber:fiber:nexus ,(each spv-chain @t))
   ^-  form:m
-  ::  our own grubs, addressed absolutely from our rail. A relative road
-  ::  to our own file is vetoed once a peek list is declared, and the
-  ::  list is worth keeping: it is what the permits page shows you.
-  =/  conf-road=road:tarball   (nex-road:io rail [%& / %'config.json'])
-  =/  chain-road=road:tarball  (nex-road:io rail [%& / %'chain.spv_chain'])
-  =/  stat-road=road:tarball   (nex-road:io rail [%& / %'status.json'])
-  =/  grant-road=road:tarball  (nex-road:io rail [%& / %'grant.json'])
-  |-
-  ;<  conf=json  bind:m  (read-json conf-road)
-  =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
-  =/  lookback=@ud  (~(get-number jo:json-utils conf) 'lookback' 1.008)
-  ;<  where=(unit path)  bind:m  (esplora-base grant-road)
-  ?~  where
-    ;<  ~  bind:m  (note stat-road net 'waiting for @esplora to be granted')
-    ;<  ~  bind:m  (sleep:io ~m1)
-    $
-  ;<  tip=(unit @ud)  bind:m  (ask-tip u.where net)
-  ?~  tip
-    ;<  ~  bind:m  (note stat-road net 'cannot reach the chain service')
-    ;<  ~  bind:m  (sleep:io ~m1)
-    $
-  ;<  chains=(map network spv-chain)  bind:m  (read-chain chain-road)
-  =/  c=spv-chain  (fall (~(get by chains) net) *spv-chain)
-  ::  first run on this network: plant the checkpoint `lookback` below
-  ::  the tip. Nothing below it is ever verified, so this is the oldest
-  ::  block this ship will vouch for.
-  ?:  =(0 checkpoint-height.c)
-    =/  start=@ud  ?:((gth u.tip lookback) (sub u.tip lookback) 0)
-    ;<  seed=(unit @t)  bind:m  (ask-hash u.where net start)
-    ?~  seed
-      ;<  ~  bind:m  (note stat-road net 'cannot read the checkpoint block')
-      ;<  ~  bind:m  (sleep:io ~m1)
-      $
-    =/  fresh=spv-chain
-      c(checkpoint-height start, checkpoint-hash `@uvI`(rash u.seed hex))
-    ;<  ~  bind:m  (write-chain chain-road (~(put by chains) net fresh))
-    $
-  ::  where we have reached: the highest header we hold, or the
-  ::  checkpoint if we hold none
-  =/  have=@ud  (highest c)
-  ?:  (gte have u.tip)
-    ;<  ~  bind:m  (mark-synced stat-road net have u.tip)
-    ;<  ~  bind:m  (sleep:io ~m5)
-    $
-  =/  want=@ud  (min u.tip (add have 10))
-  ;<  rows=(list json)  bind:m  (ask-blocks u.where net want)
-  ?~  rows
-    ;<  ~  bind:m  (note stat-road net 'the chain service returned no blocks')
-    ;<  ~  bind:m  (sleep:io ~m1)
-    $
-  ::  ascending, and only what we do not already have
-  =/  todo=(list json)  (ascending-above rows have)
-  =/  res=(each spv-chain @t)  (seat-all c todo)
-  ?:  ?=(%| -.res)
-    ;<  ~  bind:m  (note stat-road net p.res)
-    ;<  ~  bind:m  (sleep:io ~m5)
-    $
-  ;<  ~  bind:m  (write-chain chain-road (~(put by chains) net p.res))
-  ;<  ~  bind:m  (mark-progress stat-road net (highest p.res) u.tip)
-  ::  a pause between batches: this is someone else's server
-  ;<  ~  bind:m  (sleep:io ~s1)
-  $
+  =/  start=@ud  ?:((gth tip lookback) (sub tip lookback) 0)
+  ;<  seed=(unit @t)  bind:m  (ask-hash where network start)
+  ?~  seed  (pure:m |+'cannot read the checkpoint block')
+  (pure:m &+c(checkpoint-height start, checkpoint-hash `@uvI`(rash u.seed hex)))
+::  +fetch-and-seat: ask @esplora for the next batch above `have`, verify and
+::  seat the ones that link. Returns the extended chain, or why it could not.
+::  A batch that fails to verify stops the sync rather than skipping -- a gap
+::  in a chain is not a chain.
+::
+++  fetch-and-seat
+  |=  [where=path =network c=spv-chain have=@ud tip=@ud]
+  =/  m  (fiber:fiber:nexus ,(each spv-chain @t))
+  ^-  form:m
+  =/  want=@ud  (min tip (add have 10))
+  ;<  rows=(list json)  bind:m  (ask-blocks where network want)
+  ?~  rows  (pure:m |+'the chain service returned no blocks')
+  (pure:m (seat-all c (ascending-above rows have)))
 ::  +seat-all: verify and add a batch, in order. The first one that
 ::  does not check stops the batch and says why.
 ::
@@ -423,7 +419,7 @@
     ?:  =('' txid)  (pure:m [%.n 'no txid given' ~])
     ;<  conf=json  bind:m  (read-json (walk [%& / %'config.json']))
     =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
-    ;<  where=(unit path)  bind:m  (esplora-base (walk [%& / %'grant.json']))
+    ;<  where=(unit path)  bind:m  esplora-base
     ?~  where  (pure:m [%.n 'no road to the chain service' ~])
     ;<  proof=json  bind:m  (ask-body u.where (merkle:question:esp net txid))
     ?.  ?=([%o *] proof)  (pure:m [%.n 'the chain service has no proof for it' ~])
@@ -538,6 +534,57 @@
         ['headers' (numb:enjs:format ~(wyt by headers.c))]
         ['checkpoint' (numb:enjs:format checkpoint-height.c)]
     ==
+  ::  +esplora-base: the @esplora root the grant resolved, or ~ if ungranted.
+  ::
+  ++  esplora-base
+    =/  m  (fiber:fiber:nexus ,(unit path))
+    ^-  form:m
+    (alias:esp (walk [%& / %'grant.json']) 'esplora')
+  ::  +save-chain: write the verified chain back, the given network updated.
+  ::
+  ++  save-chain
+    |=  [=network chains=(map network spv-chain) c=spv-chain]
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    (put:io (walk [%& / %'chain.spv_chain']) [[/spv %chain] (~(put by chains) network c)])
+  ::  +note, +mark, +stall: status.json, how a reader learns where the sync is
+  ::  without holding the chain mark. +note says it is stalled and why; +mark
+  ::  says how far it has reached; +stall notes a reason and waits to retry.
+  ::
+  ++  note
+    |=  [=network why=@t]
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    ;<  now=@da  bind:m  get-time:io
+    %+  put:io  (walk [%& / %'status.json'])
+    :-  [/ %json]
+    %-  pairs:enjs:format
+    :~  ['network' s+(scot %tas network)]
+        ['state' s+'stalled']
+        ['why' s+why]
+        ['at' s+(scot %da now)]
+    ==
+  ++  mark
+    |=  [=network have=@ud tip=@ud]
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    ;<  now=@da  bind:m  get-time:io
+    %+  put:io  (walk [%& / %'status.json'])
+    :-  [/ %json]
+    %-  pairs:enjs:format
+    :~  ['network' s+(scot %tas network)]
+        ['state' s+?:((gte have tip) 'synced' 'syncing')]
+        ['height' (numb:enjs:format have)]
+        ['tip' (numb:enjs:format tip)]
+        ['behind' (numb:enjs:format ?:((gth tip have) (sub tip have) 0))]
+        ['at' s+(scot %da now)]
+    ==
+  ++  stall
+    |=  [=network why=@t dly=@dr]
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    ;<  ~  bind:m  (note network why)
+    (sleep:io dly)
   --
 ::  $answer: what a query fiber hands off -- the id, the request it answered,
 ::  and the verdict.
@@ -644,12 +691,6 @@
   ?:((gth h rest) h rest)
 ::  Asking @esplora. Four shapes of question, one road out.
 ::
-++  esplora-base
-  |=  grant-road=road:tarball
-  =/  m  (fiber:fiber:nexus ,(unit path))
-  ^-  form:m
-  (alias:esp grant-road 'esplora')
-::
 ++  ask-body
   |=  [base=path q=json]
   =/  m  (fiber:fiber:nexus ,json)
@@ -705,60 +746,6 @@
     (mule |.(!<((map network spv-chain) (need-vase:tarball sang.v))))
   (pure:m ?:(?=(%& -.res) p.res ~))
 ::
-++  write-chain
-  |=  [=road:tarball chains=(map network spv-chain)]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  (put:io road [[/spv %chain] chains])
-::  +note, +mark-progress, +mark-synced: status.json, which is how a
-::  reader learns where the sync is without holding the chain mark.
-::
-++  note
-  |=  [=road:tarball =network why=@t]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ;<  now=@da  bind:m  get-time:io
-  %+  put:io  road
-  :-  [/ %json]
-  %-  pairs:enjs:format
-  :~  ['network' s+(scot %tas network)]
-      ['state' s+'stalled']
-      ['why' s+why]
-      ['at' s+(scot %da now)]
-  ==
-::
-++  mark-progress
-  |=  [=road:tarball =network have=@ud tip=@ud]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ;<  now=@da  bind:m  get-time:io
-  %+  put:io  road
-  :-  [/ %json]
-  %-  pairs:enjs:format
-  :~  ['network' s+(scot %tas network)]
-      ['state' s+'syncing']
-      ['height' (numb:enjs:format have)]
-      ['tip' (numb:enjs:format tip)]
-      ['behind' (numb:enjs:format ?:((gth tip have) (sub tip have) 0))]
-      ['at' s+(scot %da now)]
-  ==
-::
-++  mark-synced
-  |=  [=road:tarball =network have=@ud tip=@ud]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ;<  now=@da  bind:m  get-time:io
-  %+  put:io  road
-  :-  [/ %json]
-  %-  pairs:enjs:format
-  :~  ['network' s+(scot %tas network)]
-      ['state' s+'synced']
-      ['height' (numb:enjs:format have)]
-      ['tip' (numb:enjs:format tip)]
-      ['behind' (numb:enjs:format 0)]
-      ['at' s+(scot %da now)]
-  ==
-::
 ++  net-of
   |=  t=@t
   ^-  network
@@ -769,7 +756,6 @@
     %signet  %signet
     %regtest  %regtest
   ==
-::
 ::  +reply: a status code and a short text as the http response.
 ::
 ++  reply
