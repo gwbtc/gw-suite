@@ -31,10 +31,6 @@
 ::  the chain service it learns from, never trusting the answer
 ::
 /<  esp  /lib/wallet/esplora.hoon   ::  how to ask @esplora
-::  serving the status page, under the grant the shell gave it
-::
-/<  nw   /lib/nexus-web.hoon        ::  read a request, send a json reply
-/<  sh   /lib/shell.hoon            ::  here:sh -- the root the grant put us at
 ::  its tools, reachable over mcp
 ::
 /<  tools   /lib/tools.hoon   ::  the tools framework
@@ -121,7 +117,7 @@
           ::  work that was never done.
           ::
             %reset
-          ;<  ~  bind:m  discard-chain:fc
+          ;<  ~  bind:m  (discard-chain:fc 'chain discarded, syncing again')
           $
           :: handle the request as a grub under queries/
           ::
@@ -176,9 +172,22 @@
           [~ %'web.sig']
         ;<  ~  bind:m  (bind-http-self:io [~ /grubbery/spv])
         http-dispatch:io
+        ::  one inbound http request, served: refuse it unless it is from us,
+        ::  then route on the path -- an /api endpoint, or a file otherwise
         ::
           [[%requests ~] @]
-        (serve rail name.rail)
+        ;<  [src=@p req=inbound-request:eyre]  bind:m
+          (get-state-as:io ,[src=@p inbound-request:eyre])
+        ;<  our=@p  bind:m  get-our:io
+        ?.  =(src our)
+          (reply name.rail 403 'Forbidden')
+        =/  [site=path args=quay:eyre]  (parse-url:http-utils url.request.req)
+        =/  suffix=path  (slag (lent `path`/grubbery/spv) site)
+        ?+    suffix  (serve-file:fc name.rail ?~(suffix 'index.html' i.suffix))
+            [%api %config ~]   (config:fc name.rail req)
+            [%api %headers ~]  (headers:fc name.rail args)
+            [%api %status ~]   (status:fc name.rail)
+        ==
         ::
           [~ %'sync.sig']
         (sync-loop rail)
@@ -384,6 +393,7 @@
   ::  a 'reset' status; the sync picks it up and rebuilds from the checkpoint.
   ::
   ++  discard-chain
+    |=  why=@t
     =/  m  (fiber:fiber:nexus ,~)
     ^-  form:m
     ;<  ~  bind:m
@@ -394,7 +404,7 @@
     :-  [/ %json]
     %-  pairs:enjs:format
     :~  ['state' s+'reset']
-        ['why' s+'chain discarded, syncing again']
+        ['why' s+why]
         ['at' s+(scot %da now)]
     ==
   ::  +verify-tx: is this transaction really in the chain?
@@ -447,6 +457,86 @@
         ['verified' b+verified.verdict]
         ['why' s+why.verdict]
         ['height' ?~(height.verdict ~ (numb:enjs:format u.height.verdict))]
+    ==
+  ::  +serve-file: one of our own mime grubs as the http response, or a 404.
+  ::
+  ++  serve-file
+    |=  [eyre-id=@ta filename=@ta]
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    ;<  v=view:nexus  bind:m  (peek:io (walk [%& / filename]) `[/ %mime])
+    ?.  ?=([%file *] v)  (reply eyre-id 404 'Not found')
+    =/  =mime  !<(mime (need-vase:tarball sang.v))
+    (send-simple:http-res:io eyre-id (mime-response:http-utils mime))
+  ::  +config: POST /api/config -- change which chain to follow and how far
+  ::  back. Both settings invalidate the chain: a different network is a
+  ::  different chain, a different lookback a different claim about how far
+  ::  back we vouch -- so saving discards the chain rather than keeping
+  ::  headers gathered under another rule.
+  ::
+  ++  config
+    |=  [eyre-id=@ta =inbound-request:eyre]
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    ?.  =('POST' method.request.inbound-request)  (reply eyre-id 405 'POST only')
+    =/  body=(unit json)
+      ?~  body.request.inbound-request  ~
+      (de:json:html q.u.body.request.inbound-request)
+    ?~  body  (reply eyre-id 400 'json body required')
+    ;<  cur=json  bind:m  (read-json (walk [%& / %'config.json']))
+    =/  net=@t
+      =/  g=@t  (~(get-string jo:json-utils u.body) 'network')
+      ?:(=('' g) (~(get-string jo:json-utils cur) 'network') g)
+    =/  look=@ud
+      (~(get-number jo:json-utils u.body) 'lookback' (~(get-number jo:json-utils cur) 'lookback' 1.008))
+    ;<  ~  bind:m
+      %+  put:io  (walk [%& / %'config.json'])
+      :-  [/ %json]
+      %-  pairs:enjs:format
+      :~  ['network' s+(scot %tas (net-of net))]
+          ['lookback' (numb:enjs:format look)]
+      ==
+    ;<  ~  bind:m  (discard-chain 'settings changed, chain discarded')
+    (send-json eyre-id (pairs:enjs:format ~[['ok' b+%.y]]))
+  ::  +headers: GET /api/headers?page= -- the verified chain, newest first,
+  ::  25 to a page. Every row is a header this ship hashed and tested; the
+  ::  pow column is the whole reason the list exists.
+  ::
+  ++  headers
+    |=  [eyre-id=@ta args=quay:eyre]
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    =/  page=@ud
+      =/  p  (get-key:kv:html-utils 'page' args)
+      ?~(p 0 (fall (rush u.p dem) 0))
+    ;<  conf=json  bind:m  (read-json (walk [%& / %'config.json']))
+    =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
+    ;<  chains=(map network spv-chain)  bind:m  (read-chain (walk [%& / %'chain.spv_chain']))
+    =/  c=spv-chain  (fall (~(get by chains) net) *spv-chain)
+    %+  send-json  eyre-id
+    %-  pairs:enjs:format
+    :~  ['page' (numb:enjs:format page)]
+        ['per' (numb:enjs:format 25)]
+        ['total' (numb:enjs:format ~(wyt by headers.c))]
+        ['headers' a+(header-page c page)]
+    ==
+  ::  +status: GET /api/status -- config, sync status, and chain summary.
+  ::
+  ++  status
+    |=  eyre-id=@ta
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    ;<  conf=json  bind:m  (read-json (walk [%& / %'config.json']))
+    ;<  st=json  bind:m  (read-json (walk [%& / %'status.json']))
+    ;<  chains=(map network spv-chain)  bind:m  (read-chain (walk [%& / %'chain.spv_chain']))
+    =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
+    =/  c=spv-chain  (fall (~(get by chains) net) *spv-chain)
+    %+  send-json  eyre-id
+    %-  pairs:enjs:format
+    :~  ['config' conf]
+        ['status' st]
+        ['headers' (numb:enjs:format ~(wyt by headers.c))]
+        ['checkpoint' (numb:enjs:format checkpoint-height.c)]
     ==
   --
 ::  $answer: what a query fiber hands off -- the id, the request it answered,
@@ -680,117 +770,15 @@
     %regtest  %regtest
   ==
 ::
-::  +serve: the status page.
+::  +reply: a status code and a short text as the http response.
 ::
-::  +serve: the status page.
+++  reply
+  |=  [eyre-id=@ta code=@ud msg=@t]
+  (send-simple:http-res:io eyre-id [[code ~] `(as-octs:mimes:html msg)])
+::  +send-json: a json body as a 200 response.
 ::
-::  A request fiber is sandboxed, so it reaches its own nexus through
-::  here:sh -- the address the shell granted us -- rather than by
-::  walking up from wherever this fiber sits. Same reason the sync loop
-::  uses absolute roads: a relative road to our own file is vetoed once
-::  a peek list is declared, and the list is worth keeping because it
-::  is what the permits page shows you.
-::
-++  serve
-  |=  [=rail:tarball eyre-id=@ta]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ;<  [src=@p req=inbound-request:eyre]  bind:m
-    (get-state-as:io ,[src=@p inbound-request:eyre])
-  ;<  our=@p  bind:m  get-our:io
-  ?.  =(src our)
-    (reply:web:nw eyre-id 403 'Forbidden')
-  ;<  base=(unit @t)  bind:m  (here:sh rail)
-  ?~  base
-    (reply:web:nw eyre-id 503 'SPV awaiting sandbox approval')
-  =/  root=path  (stab u.base)
-  =/  prefix=path  /grubbery/spv
-  =/  [site=path args=quay:eyre]  (parse-url:http-utils url.request.req)
-  =/  suffix=path  (slag (lent prefix) site)
-  ?+    suffix  (serve-file eyre-id root ?~(suffix 'index.html' i.suffix))
-      ::  POST /api/config — change who we follow and how far back.
-      ::
-      ::  Both settings invalidate what is already here: a different
-      ::  network is a different chain, and a different lookback is a
-      ::  different claim about how far back we vouch. So saving
-      ::  discards the chain rather than leaving headers behind that
-      ::  were gathered under another rule.
-      [%api %config ~]
-    ?.  =('POST' method.request.req)
-      (reply:web:nw eyre-id 405 'POST only')
-    =/  body=(unit json)  (post-json:nw req)
-    ?~  body  (reply:web:nw eyre-id 400 'json body required')
-    ;<  cur=json  bind:m  (read-json [%& %& root %'config.json'])
-    =/  net=@t
-      =/  g=@t  (~(get-string jo:json-utils (fall body [%o ~])) 'network')
-      ?:(=('' g) (~(get-string jo:json-utils cur) 'network') g)
-    =/  look=@ud
-      (~(get-number jo:json-utils (fall body [%o ~])) 'lookback' (~(get-number jo:json-utils cur) 'lookback' 1.008))
-    ;<  ~  bind:m
-      %+  put:io  [%& %& root %'config.json']
-      :-  [/ %json]
-      %-  pairs:enjs:format
-      :~  ['network' s+(scot %tas (net-of net))]
-          ['lookback' (numb:enjs:format look)]
-      ==
-    ;<  ~  bind:m
-      %+  put:io  [%& %& root %'chain.spv_chain']
-      [[/spv %chain] *(map network spv-chain)]
-    ;<  now=@da  bind:m  get-time:io
-    ;<  ~  bind:m
-      %+  put:io  [%& %& root %'status.json']
-      :-  [/ %json]
-      %-  pairs:enjs:format
-      :~  ['state' s+'reset']
-          ['why' s+'settings changed, chain discarded']
-          ['at' s+(scot %da now)]
-      ==
-    (send-json:web:nw eyre-id (pairs:enjs:format ~[['ok' b+%.y]]))
-  ::
-      ::  /api/headers?page= — the verified chain, newest first, 25 to
-      ::  a page. Every row is a header this ship hashed and tested; the
-      ::  pow column is the whole reason the list exists.
-      [%api %headers ~]
-    =/  page=@ud
-      =/  p  (get-key:kv:html-utils 'page' args)
-      ?~(p 0 (fall (rush u.p dem) 0))
-    ;<  conf=json  bind:m  (read-json [%& %& root %'config.json'])
-    =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
-    ;<  chains=(map network spv-chain)  bind:m
-      (read-chain [%& %& root %'chain.spv_chain'])
-    =/  c=spv-chain  (fall (~(get by chains) net) *spv-chain)
-    =/  rows=(list json)  (header-page c page)
-    %+  send-json:web:nw  eyre-id
-    %-  pairs:enjs:format
-    :~  ['page' (numb:enjs:format page)]
-        ['per' (numb:enjs:format 25)]
-        ['total' (numb:enjs:format ~(wyt by headers.c))]
-        ['headers' a+rows]
-    ==
-  ::
-      [%api %status ~]
-    ;<  conf=json  bind:m  (read-json [%& %& root %'config.json'])
-    ;<  st=json  bind:m  (read-json [%& %& root %'status.json'])
-    ;<  chains=(map network spv-chain)  bind:m
-      (read-chain [%& %& root %'chain.spv_chain'])
-    =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
-    =/  c=spv-chain  (fall (~(get by chains) net) *spv-chain)
-    %+  send-json:web:nw  eyre-id
-    %-  pairs:enjs:format
-    :~  ['config' conf]
-        ['status' st]
-        ['headers' (numb:enjs:format ~(wyt by headers.c))]
-        ['checkpoint' (numb:enjs:format checkpoint-height.c)]
-    ==
-  ==
-::  +serve-file: one of our own mime grubs, by absolute road
-::
-++  serve-file
-  |=  [eyre-id=@ta root=path filename=@ta]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ;<  v=view:nexus  bind:m  (peek:io [%& %& root filename] `[/ %mime])
-  ?.  ?=([%file *] v)  (reply:web:nw eyre-id 404 'Not found')
-  =/  =mime  !<(mime (need-vase:tarball sang.v))
-  (send-simple:http-res:io eyre-id (mime-response:http-utils mime))
+++  send-json
+  |=  [eyre-id=@ta jon=json]
+  =/  bod=octs  (as-octs:mimes:html (en:json:html jon))
+  (send-simple:http-res:io eyre-id [[200 ['content-type' 'application/json'] ~] `bod])
 --

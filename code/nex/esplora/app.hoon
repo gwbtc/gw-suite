@@ -201,7 +201,7 @@
         =/  file=@ta  ?~(suffix 'index.html' i.suffix)
         :: peek for the named file converted to mime data
         ::
-        ;<  v=view:nexus  bind:m  (peek:io [%| 1 %& / file] `[/ %mime])
+        ;<  v=view:nexus  bind:m  (peek:io (walk:fc [%& / file]) `[/ %mime])
         :: if the result is not a file, respond with a 'Not found'
         ::
         ?.  ?=([%file *] v)
