@@ -1,25 +1,33 @@
 ::  wallet nexus: bitcoin SPV wallet management UI
 ::
-/<  feather       /lib/feather.hoon
-/<  fi            /lib/feather-icons.hoon
-/<  wt            /lib/wallet-types.hoon
-/<  bip39         /lib/bip39.hoon
-/<  bip32         /lib/bip32.hoon
-/<  seed-phrases  /lib/seed-phrases.hoon
-/<  bech32        /lib/bech32.hoon
-/<  acct-ui       /lib/wallet-account-ui.hoon
-/<  aio           /lib/wallet/accountio.hoon
-/<  fees          /lib/tx/fees.hoon
-/<  utxo-sel      /lib/tx/select.hoon
-/<  txb           /lib/tx/build.hoon
-/<  bcu           /lib/bitcoin-utils.hoon
-/<  simp          /lib/wallet-simple-ui.hoon
-/<  det-ui        /lib/wallet/detail-ui.hoon
-/<  drft          /lib/tx/draft.hoon
-/<  b329          /lib/bip329.hoon
-/<  esp           /lib/wallet/esplora.hoon
-/<  taproot       /lib/taproot.hoon
-/<  sh            /lib/shell.hoon
+::  key and address libraries: seed phrases, HD keys, encodings, taproot
+::
+/<  bip39         /lib/bip39.hoon             ::  BIP39 mnemonic seed phrases
+/<  bip32         /lib/bip32.hoon             ::  BIP32 hierarchical-deterministic keys
+/<  seed-phrases  /lib/seed-phrases.hoon      ::  the seed-phrase wordlist and checks
+/<  bech32        /lib/bech32.hoon            ::  bech32 address encoding
+/<  bcu           /lib/bitcoin-utils.hoon     ::  bitcoin byte and hash helpers
+/<  taproot       /lib/taproot.hoon           ::  taproot addresses and signing
+::  transaction building: fees, coin selection, assembly, drafts
+::
+/<  fees          /lib/tx/fees.hoon           ::  fee estimation
+/<  utxo-sel      /lib/tx/select.hoon         ::  coin (utxo) selection
+/<  txb           /lib/tx/build.hoon          ::  transaction assembly
+/<  drft          /lib/tx/draft.hoon          ::  unsent transaction drafts
+::  the wallet domain: its types, account IO, labels, the chain service, the shell
+::
+/<  wt            /lib/wallet-types.hoon      ::  the wallet's shared types
+/<  aio           /lib/wallet/accountio.hoon  ::  reading and writing account state
+/<  b329          /lib/bip329.hoon            ::  BIP329 labels
+/<  esp           /lib/wallet/esplora.hoon    ::  how to ask @esplora
+/<  sh            /lib/shell.hoon             ::  shell integration
+::  the UI: the component framework, the icons, and the views it renders
+::
+/<  feather       /lib/feather.hoon           ::  the UI component framework
+/<  fi            /lib/feather-icons.hoon     ::  the icon set
+/<  acct-ui       /lib/wallet-account-ui.hoon ::  the full account view
+/<  simp          /lib/wallet-simple-ui.hoon  ::  the simple wallet view
+/<  det-ui        /lib/wallet/detail-ui.hoon  ::  the transaction detail view
 ::  TODO(license): qrcode.min.js is vendored third-party code with its
 ::  license banner stripped -- no copyright line, no @license. By its API
 ::  (_htOption, makeCode, colorDark/colorLight, MODE_8BIT_BYTE) it is
@@ -30,113 +38,66 @@
 ::  reader will find. Same question applies to marked.min.js and
 ::  html2canvas.min.js wherever they are vendored.
 ::
-/&  qr-js         qrcode.min.js
-/&  man           /man/wallet/app/readme.md
-/<  tools         /lib/tools.hoon
-/&  bundle        /lib/wallet-bundle/
+/&  qr-js         qrcode.min.js               ::  vendored QR-code generator (see TODO above)
+::  the tools framework and this nexus's own tool bundle
+::
+/<  tools         /lib/tools.hoon             ::  the tools framework
+/&  bundle        /lib/wallet-bundle/         ::  the wallet_* tools, under wallet's weir
+::  the manual
+::
+/&  man           /man/wallet/app/readme.md   ::  the README served at /README.md
+::  this nexus's own files: the tile icon, and the json it ships
+::
+/<  ui-icon      ./icon.svg      ::  the tile icon
+/&  link-mime    ./link.json     ::  the name it answers to, for /sys/link
+/&  tile-mime    ./tile.json     ::  its launcher tile
+/&  weir-mime    ./weir.json     ::  the roads it asks for, and why
+/&  groups-mime  ./groups.json   ::  the usergroups it serves
 =,  wt
 =<  ^-  nexus:nexus
     |%
     ++  on-load
       |=  =ball:tarball
       ^-  bole:tarball
-      =/  init-lbls=labels:b329  *labels:b329
-      =/  init-sec=secrets  *secrets
-      =/  tile=json
-        %-  pairs:enjs:format
-        :~  title+s+'Wallet'
-            kind+s+'app'
-            info+s+'Bitcoin SPV wallet'
-            color+s+'#f7931a'
-            ::  the tile opens the simple wallet; the full one stays at
-            ::  /groundwire/wallet for anyone who types it
-            href+s+'/groundwire/wallet/simple'
-        ==
-      =/  icon=mime
-        :-  /image/'svg+xml'
-        %-  as-octs:mimes:html
-        '''
-        <svg xmlns="http://www.w3.org/2000/svg" height="64" width="64" version="1.1"><g transform="translate(0.00630876,-0.00301984)"><path fill="#f7931a" d="m63.033,39.744c-4.274,17.143-21.637,27.576-38.782,23.301-17.138-4.274-27.571-21.638-23.295-38.78,4.272-17.145,21.635-27.579,38.775-23.305,17.144,4.274,27.576,21.64,23.302,38.784z"/><path fill="#FFF" d="m46.103,27.444c0.637-4.258-2.605-6.547-7.038-8.074l1.438-5.768-3.511-0.875-1.4,5.616c-0.923-0.23-1.871-0.447-2.813-0.662l1.41-5.653-3.509-0.875-1.439,5.766c-0.764-0.174-1.514-0.346-2.242-0.527l0.004-0.018-4.842-1.209-0.934,3.75s2.605,0.597,2.55,0.634c1.422,0.355,1.679,1.296,1.636,2.042l-1.638,6.571c0.098,0.025,0.225,0.061,0.365,0.117-0.117-0.029-0.242-0.061-0.371-0.092l-2.296,9.205c-0.174,0.432-0.615,1.08-1.609,0.834,0.035,0.051-2.552-0.637-2.552-0.637l-1.743,4.019,4.569,1.139c0.85,0.213,1.683,0.436,2.503,0.646l-1.453,5.834,3.507,0.875,1.439-5.772c0.958,0.26,1.888,0.5,2.798,0.726l-1.434,5.745,3.511,0.875,1.453-5.823c5.987,1.133,10.489,0.676,12.384-4.739,1.527-4.36-0.076-6.875-3.226-8.515,2.294-0.529,4.022-2.038,4.483-5.155zm-8.022,11.249c-1.085,4.36-8.426,2.003-10.806,1.412l1.928-7.729c2.38,0.594,10.012,1.77,8.878,6.317zm1.086-11.312c-0.99,3.966-7.1,1.951-9.082,1.457l1.748-7.01c1.982,0.494,8.365,1.416,7.334,5.553z"/></g></svg>
-        '''
-      ::  weir-json: the roads this nexus reaches — the sandbox ask the
-      ::  user consents to in their shell.
-      =/  weir-json=json
-        =/  line
-          |=([r=@t w=@t] `json`(pairs:enjs:format ~[['road' s+r] ['why' s+w]]))
-        %-  pairs:enjs:format
-        :~  :-  'poke'
-            :-  %a
-            :~  (line '/sys/bowl.sig' 'entropy for key generation and the current time/ship')
-                (line '/sys/eyre/' 'bind /groundwire/wallet and serve the wallet UI')
-                (line '/sys/behn/' 'pace scans and refreshes, and keep the live pages open')
-                (line '@esplora/main.sig' 'open a question with the chain service')
-                (line '@spv/main.sig' 'ask whether a transaction is in a block this ship verified')
-            ==
-            :-  'peek'
-            :-  %a
-            :~  ::  the exact tree it reads, with the TRAILING SLASH that
-                ::  makes it a tree: a bare '@esplora' grants the grub at
-                ::  that path, while '@esplora/' resolves to nothing at all
-                (line '@esplora/responses/' 'follow and read the answers it keeps for us')
-                (line '@spv/ask/' 'read the verdicts it asked @spv for')
-                (line '/sys/link/' 'find itself by name, @wallet, from its procs and its tools')
-            ==
-            :-  'make'
-            :-  %a
-            :~  (line '@spv/ask/' 'clear its own questions once it has read the verdicts')
-            ==
-        ==
-      ::  tools added at runtime survive a reload: only /code/lib/tools of
-      ::  the old tree is kept, so a lib the bundle no longer ships does not
-      ::  live on in the tools nexus for ever
-      =/  existing-tools=bole:tarball
-        =/  sub=(unit ball:tarball)  (~(dap ba:tarball ball) /tools/code/lib/tools)
-        ?~  sub  *bole:tarball
-        =/  tools-bole=bole:tarball  (ball-to-bole:tarball u.sub)
-        [`[`[/ %tools] ~ %.n ~] (malt ~[[%code `bole:tarball`[~ (malt ~[[%lib `bole:tarball`[~ (malt ~[[%tools tools-bole]])]]])]]])]
       %+  spin:loader  ball
       :~  (manifest:loader 0)
-          [%over %| /tools (merge-boles:tools existing-tools (seed-tools:tools bundle))]
-          [%over %& [/ %'icon.svg'] [[/ %mime] icon]]
-          [%over %& [/ %'link.json'] [[/ %json] (pairs:enjs:format ~[['name' s+'wallet'] ['description' s+'Bitcoin SPV wallet']])]]
-          [%over %& [/ %'weir.json'] [[/ %json] weir-json]]
-          ::  the usergroups it asks for and what it does in them: main.sig
-          ::  takes pokes from any ship once /public is approved
-          [%over %& [/ %'groups.json'] [[/ %json] (pairs:enjs:format ~[['/public' (pairs:enjs:format ~[['poke' a+~[s+'/main.sig']]])]])]]
-          [%over %& [/ %'tile.json'] [[/ %json] tile]]
-          [%over %& [/ %'main.sig'] [[/ %sig] ~]]
-          ::  grant.json: the shell writes it on approval. A reload keeps only
-          ::  what is listed here, so it is listed, or here:sh reads "not
-          ::  approved" after every reload and the UI answers 503 forever.
-          [%stay %& [/ %'grant.json']]
-          [%fall %& [/ %'labels.wallet_labels'] [[/wallet %labels] init-lbls]]
-          [%fall %& [/ %'secrets.wallet_secrets'] [[/wallet %secrets] init-sec]]
-          [%fall %& [/ %'drafts.wallet_drafts'] [[/wallet %drafts] *(map @t transaction:drft)]]
-          ::  signs.wallet_signs: per account, the draft signed and kept, not sent
-          [%fall %& [/ %'signs.wallet_signs'] [[/wallet %signs] *(map @t sign)]]
-          ::  results.wallet_results: per account, what the last build, sign
-          ::  or broadcast returned.
-          [%fall %& [/ %'results.wallet_results'] [[/wallet %results] *(map @t result)]]
-          [%fall %& [/ %'ptsts.wallet_ptsts'] [[/wallet %ptsts] *(map @t ptst:taproot)]]
-          [%fall %& [/ %'registry.wallet_registry'] [[/wallet %registry] *proc-registry]]
-          [%fall %| /proc empty-dir:loader]
-          ::  price.json: the last BTC/USD this ship fetched, and when
-          [%fall %& [/ %'price.json'] [[/ %json] [%o ~]]]
-          ::  price.sig: the fiber that keeps price.json current
-          ::  %over, like main.sig: a grub that is only a fiber should be
-          ::  recreated by every load, so a code change actually respins
-          ::  it. %fall seeds once at install and never again — the loop
-          ::  then runs the version it was born with for ever.
-          [%over %& [/ %'price.sig'] [[/ %sig] ~]]
-          [%fall %& [/ %'offer-log.json'] [[/ %json] [%a ~]]]            ::  addresses offered to us by other ships
-          ::  wallet's own tools nexus instance — runs wallet_* tools
-          ::  under wallet's weir (keys never leave). mcp delegates here.
-          ::  mounted above via %over + merge-boles; do NOT re-declare it
-          ::  empty here — spin builds new from scratch, so a second row
-          ::  for this path would clobber the seed.
-          [%fall %& [/ui %'http.sig'] [[/ %sig] ~]]
-          [%fall %| /ui/requests empty-dir:loader]
-          [%over %& [/ %'README.md'] [[/ %mime] man]]
+          ::  its own tools nexus: wallet_* tools run under wallet's weir, so
+          ::  the keys never leave; runtime-added tools merge onto the bundle
+          ::
+          [%over %| /tools (merge-boles:tools (existing-tools ball) (seed-tools:tools bundle))]  ::  the tools, kept across reloads
+          ::  the launcher face: how it shows up, and the name it answers to
+          ::
+          [%over %& [/ %'icon.svg'] [[/ %mime] ui-icon]]                          ::  the tile icon
+          [%over %& [/ %'link.json'] [[/ %json] (as-json:loader link-mime)]]      ::  the name it answers to, for /sys/link
+          [%over %& [/ %'tile.json'] [[/ %json] (as-json:loader tile-mime)]]      ::  its launcher tile
+          ::  permissions: the roads it reaches, and the groups it serves
+          ::
+          [%over %& [/ %'weir.json'] [[/ %json] (as-json:loader weir-mime)]]      ::  the roads it asks for, and why
+          [%over %& [/ %'groups.json'] [[/ %json] (as-json:loader groups-mime)]]  ::  main.sig takes pokes from any ship once /public is approved
+          [%stay %& [/ %'grant.json']]                                           ::  what the shell wrote on approval; %stay keeps it across reload
+          ::  the dispatcher
+          ::
+          [%over %& [/ %'main.sig'] [[/ %sig] ~]]                                ::  takes the wallet-action pokes
+          ::  the account state it keeps, per account
+          ::
+          [%fall %& [/ %'labels.wallet_labels'] [[/wallet %labels] *labels:b329]]            ::  address and tx labels (bip329)
+          [%fall %& [/ %'secrets.wallet_secrets'] [[/wallet %secrets] *secrets]]             ::  the keys, under wallet's weir
+          [%fall %& [/ %'drafts.wallet_drafts'] [[/wallet %drafts] *(map @t transaction:drft)]]  ::  unsent transaction drafts
+          [%fall %& [/ %'signs.wallet_signs'] [[/wallet %signs] *(map @t sign)]]             ::  the draft signed and kept, not sent
+          [%fall %& [/ %'results.wallet_results'] [[/wallet %results] *(map @t result)]]     ::  what the last build, sign or broadcast returned
+          [%fall %& [/ %'ptsts.wallet_ptsts'] [[/wallet %ptsts] *(map @t ptst:taproot)]]     ::  partially-signed taproot transactions
+          [%fall %& [/ %'registry.wallet_registry'] [[/wallet %registry] *proc-registry]]   ::  the scan/refresh procs in flight
+          [%fall %| /proc empty-dir:loader]                                      ::  one fiber per running proc
+          ::  price: the last BTC/USD, and the loop that keeps it current
+          ::
+          [%fall %& [/ %'price.json'] [[/ %json] [%o ~]]]                        ::  the last BTC/USD this ship fetched, and when
+          [%over %& [/ %'price.sig'] [[/ %sig] ~]]                               ::  the loop that refreshes it (%over so a code change respins it)
+          ::  the rest
+          ::
+          [%fall %& [/ %'offer-log.json'] [[/ %json] [%a ~]]]                    ::  addresses offered to us by other ships
+          [%fall %& [/ui %'http.sig'] [[/ %sig] ~]]                              ::  the simple-wallet UI's http binding
+          [%fall %| /ui/requests empty-dir:loader]                             ::  one fiber per inbound UI request
+          [%over %& [/ %'README.md'] [[/ %mime] man]]                            ::  the manual
       ==
     ::
     ++  on-file
@@ -1292,6 +1253,15 @@
 ::  wallet helpers
 ::
 |_  =rail:tarball
+++  existing-tools
+  ::  the current tools-nexus bole, so a reload preserves tools added at
+  ::  runtime (the loader keeps only /code/lib/tools of the old tree)
+  |=  =ball:tarball
+  ^-  bole:tarball
+  =/  sub=(unit ball:tarball)  (~(dap ba:tarball ball) /tools/code/lib/tools)
+  ?~  sub  *bole:tarball
+  =/  tools-bole=bole:tarball  (ball-to-bole:tarball u.sub)
+  [`[`[/ %tools] ~ %.n ~] (malt ~[[%code `bole:tarball`[~ (malt ~[[%lib `bole:tarball`[~ (malt ~[[%tools tools-bole]])]]])]]])]
 ++  nex-road
   |=  =lane:tarball
   ^-  road:tarball

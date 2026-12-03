@@ -1,0 +1,7 @@
+{
+  "title": "Wallet",
+  "kind": "app",
+  "info": "Bitcoin SPV wallet",
+  "color": "#f7931a",
+  "href": "/groundwire/wallet/simple"
+}

@@ -1,0 +1,44 @@
+{
+  "poke": [
+    {
+      "road": "/sys/bowl.sig",
+      "why": "entropy for key generation and the current time/ship"
+    },
+    {
+      "road": "/sys/eyre/",
+      "why": "bind /groundwire/wallet and serve the wallet UI"
+    },
+    {
+      "road": "/sys/behn/",
+      "why": "pace scans and refreshes, and keep the live pages open"
+    },
+    {
+      "road": "@esplora/main.sig",
+      "why": "open a question with the chain service"
+    },
+    {
+      "road": "@spv/main.sig",
+      "why": "ask whether a transaction is in a block this ship verified"
+    }
+  ],
+  "peek": [
+    {
+      "road": "@esplora/responses/",
+      "why": "follow and read the answers it keeps for us"
+    },
+    {
+      "road": "@spv/ask/",
+      "why": "read the verdicts it asked @spv for"
+    },
+    {
+      "road": "/sys/link/",
+      "why": "find itself by name, @wallet, from its procs and its tools"
+    }
+  ],
+  "make": [
+    {
+      "road": "@spv/ask/",
+      "why": "clear its own questions once it has read the verdicts"
+    }
+  ]
+}
