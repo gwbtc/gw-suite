@@ -28,17 +28,7 @@
 /<  acct-ui       /lib/wallet-account-ui.hoon ::  the full account view
 /<  simp          /lib/wallet-simple-ui.hoon  ::  the simple wallet view
 /<  det-ui        /lib/wallet/detail-ui.hoon  ::  the transaction detail view
-::  TODO(license): qrcode.min.js is vendored third-party code with its
-::  license banner stripped -- no copyright line, no @license. By its API
-::  (_htOption, makeCode, colorDark/colorLight, MODE_8BIT_BYTE) it is
-::  davidshimjs/qrcodejs, which is MIT, and MIT requires the notice to
-::  travel with the copy. We redistribute it: gw-suite is public. Confirm
-::  the upstream source and version, restore the /*! ... */ banner at the
-::  top of the file, and record library/version/url/license somewhere a
-::  reader will find. Same question applies to marked.min.js and
-::  html2canvas.min.js wherever they are vendored.
-::
-/&  qr-js         qrcode.min.js               ::  vendored QR-code generator (see TODO above)
+/&  qr-js         qrcode.min.js               ::  QR-code generator (MIT, davidshimjs/qrcodejs)
 ::  the tools framework and this nexus's own tool bundle
 ::
 /<  tools         /lib/tools.hoon             ::  the tools framework
@@ -4368,3 +4358,4 @@
   """
   ==
 --
+

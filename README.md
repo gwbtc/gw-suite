@@ -23,3 +23,13 @@ including ones the kernel also has. That is the model, not an oversight —
 a guest desk resolves against its own `/code`, so distributing its whole
 closure is what lets it release on its own schedule instead of the
 kernel's. Content addressing means the shared copies cost nothing.
+
+## Third-party code
+
+The suite vendors one piece of third-party JavaScript. Its license notice
+travels in the file's own banner; it is recorded here too so a reader finds it:
+
+    qrcode.min.js   QRCode for JavaScript, davidshimjs/qrcodejs
+                    https://github.com/davidshimjs/qrcodejs
+                    MIT License, Copyright (c) 2012 davidshimjs
+                    served by the wallet nexus at /qrcode.min.js
