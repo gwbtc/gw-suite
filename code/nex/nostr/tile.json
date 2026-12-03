@@ -1,0 +1,8 @@
+{
+  "title": "Nostr",
+  "kind": "app",
+  "info": "A nostr client: feed, people, relays, accounts",
+  "color": "#f1ecfb",
+  "image": "/grubbery/tiles/icon/nostr",
+  "href": "/grubbery/nostr"
+}

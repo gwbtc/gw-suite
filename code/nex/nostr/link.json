@@ -1,0 +1,4 @@
+{
+  "name": "nostr",
+  "description": "a nostr client in the namespace: events, profiles, relays, accounts"
+}

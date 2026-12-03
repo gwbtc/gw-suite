@@ -1,0 +1,20 @@
+{
+  "poke": [
+    {
+      "road": "/sys/bowl.sig",
+      "why": "time + entropy"
+    },
+    {
+      "road": "/sys/behn/",
+      "why": "supervisor and reconnect timers"
+    },
+    {
+      "road": "/sys/eyre/",
+      "why": "serve the feed page over HTTP"
+    },
+    {
+      "road": "/sys/iris/ws.ws-state",
+      "why": "websockets to nostr relays"
+    }
+  ]
+}

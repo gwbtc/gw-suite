@@ -80,79 +80,85 @@
 ::    web.sig                 the page: static files + a JSON api over
 ::                            the grubs above (see +serve).
 ::
-/&  icon     ./icon.svg
-/<  ui-html  ./index.html
-/<  ui-js    ./app.js
-/<  ui-css   ./style.css
-/<  defaults-mime  ./defaults.json
-::  the roadmap, materialized at the nexus root as TODO.md (the source
-::  is lowercase: clay path segments are)
-/&  todo-md  ./todo.md
-::  the kit components this page uses, welded into one served file
-/&  tg-js    /lib/ui/tab-group.js
-/&  md-js    /lib/ui/modal-dialog.js
-/&  dm-js    /lib/ui/drop-menu.js
-/&  av-js    /lib/ui/avatar-pic.js
-/&  pc-js    /lib/ui/post-card.js
-/&  pt-js    /lib/ui/post-text.js
-/&  pv-js    /lib/ui/post-viewer.js
-/&  ep-js    /lib/ui/emoji-picker.js
-/<  nl       /lib/nostr.hoon
-::  the MCP tools that read and drive this nexus (its own bundle, its
-::  own tools-nexus instance at /tools — the ghostprompter pattern)
-/<  nex-tools  /lib/tools.hoon
-/&  bundle   /lib/nostr-bundle/
+::  helper libraries: the nostr protocol, and the tools framework.
+::
+/<  nl          /lib/nostr.hoon    ::  nostr protocol: events, keys, relays
+/<  nex-tools   /lib/tools.hoon    ::  the tools framework
+::  the page: its own assets, served as the files beside it.
+::
+/<  ui-html  ./index.html  ::  the feed page
+/<  ui-js    ./app.js      ::  what it does
+/<  ui-css   ./style.css   ::  how it looks
+/<  ui-icon  ./icon.svg    ::  its tile icon
+::  the kit components the page is built from, welded into components.js.
+::
+/&  tg-js    /lib/ui/tab-group.js     ::  the tab bar
+/&  md-js    /lib/ui/modal-dialog.js  ::  the modal dialog
+/&  dm-js    /lib/ui/drop-menu.js     ::  the dropdown menu
+/&  av-js    /lib/ui/avatar-pic.js    ::  the avatar image
+/&  ep-js    /lib/ui/emoji-picker.js  ::  the emoji picker
+/&  pc-js    /lib/ui/post-card.js     ::  the post card
+/&  pt-js    /lib/ui/post-text.js     ::  the post body text
+/&  pv-js    /lib/ui/post-viewer.js   ::  the single-post viewer
+::  the MCP tools that read and drive this nexus: its own bundle, at /tools.
+::
+/&  bundle   /lib/nostr-bundle/  ::  the nostr_* tools, under nostr's weir
+::  the json and docs this nexus ships, each the file beside it.
+::
+/&  link-mime      ./link.json      ::  the name it answers to, for /sys/link
+/&  tile-mime      ./tile.json      ::  its launcher tile
+/&  weir-mime      ./weir.json      ::  the roads it asks for, and why
+/&  defaults-mime  ./defaults.json  ::  the starting relays and follows
+/&  todo-md        ./todo.md        ::  the roadmap, served at /TODO.md
 =<  ^-  nexus:nexus
     |%
     ++  on-load
       |=  =ball:tarball
       ^-  bole:tarball
-      ::  weld the component modules into one served file (single request);
-      ::  each wrapped in { } so top-level consts don't collide.
-      =/  wrap
-        |=  =mime  ^-  @
-        (rap 3 ~[123 10 q.q.mime 10 125 10])
-      =/  kit-js=mime
-        :-  /application/javascript
-        %-  as-octs:mimes:html
-        (rap 3 ~[(wrap tg-js) (wrap md-js) (wrap dm-js) (wrap av-js) (wrap ep-js) (wrap pc-js) (wrap pt-js) (wrap pv-js)])
-      =/  tile=json
-        %-  pairs:enjs:format
-        :~  title+s+'Nostr'
-            kind+s+'app'
-            info+s+'A nostr client: feed, people, relays, accounts'
-            color+s+'#f1ecfb'
-            image+s+'/grubbery/tiles/icon/nostr'
-            href+s+'/grubbery/nostr'
-        ==
       %+  spin:loader  ball
       :~  (manifest:loader 0)
-          [%over %& [/ %'link.json'] [[/ %json] (pairs:enjs:format ~[['name' s+'nostr'] ['description' s+'a nostr client in the namespace: events, profiles, relays, accounts']])]]
-          [%over %& [/ %'weir.json'] [[/ %json] weir-json]]
-          [%over %& [/ %'tile.json'] [[/ %json] tile]]
-          [%over %& [/ %'icon.svg'] [[/ %mime] icon]]
-          [%over %& [/ %'index.html'] [[/ %mime] ui-html]]
-          [%over %& [/ %'app.js'] [[/ %mime] ui-js]]
-          [%over %& [/ %'style.css'] [[/ %mime] ui-css]]
-          [%over %& [/ %'components.js'] [[/ %mime] kit-js]]
-          [%over %& [/ %'defaults.json'] [[/ %json] defaults]]
-          [%over %& [/ %'TODO.md'] [[/ %mime] todo-md]]
-          [%fall %& [/ %'main.sig'] [[/ %sig] ~]]
-          [%fall %& [/ %'web.sig'] [[/ %sig] ~]]
-          [%fall %| /accounts empty-dir:loader]
-          [%over %| /tools (seed-tools:nex-tools bundle)]
-          [%fall %& [/ %'me.json'] [[/ %json] (pairs:enjs:format ~[['current' s+'']])]]
-          [%fall %| /outbox empty-dir:loader]
-          [%fall %| /requests empty-dir:loader]
-          [%fall %& [/ %'config.json'] [[/ %json] default-config]]
-          [%fall %& [/ %'feed.json'] [[/ %json] (feed-index ~ 0)]]
-          [%fall %| /events empty-dir:loader]
-          [%fall %| /profiles empty-dir:loader]
-          [%fall %| /relays empty-dir:loader]
-          [%fall %& [/ %'index.sig'] [[/ %sig] ~]]
-          [%fall %| /refs empty-dir:loader]
-          [%fall %| /authors empty-dir:loader]
-          [%fall %| /tags empty-dir:loader]
+          ::  identity: the name it answers to, its launcher tile, its icon
+          ::
+          [%over %& [/ %'link.json'] [[/ %json] (as-json:loader link-mime)]]  ::  the name it answers to, for /sys/link
+          [%over %& [/ %'tile.json'] [[/ %json] (as-json:loader tile-mime)]]  ::  its launcher tile
+          [%over %& [/ %'icon.svg'] [[/ %mime] ui-icon]]                      ::  the tile icon
+          ::  the page: its assets, the welded components, its http binding
+          ::
+          [%over %& [/ %'index.html'] [[/ %mime] ui-html]]                    ::  the feed page
+          [%over %& [/ %'app.js'] [[/ %mime] ui-js]]                          ::  what it does
+          [%over %& [/ %'style.css'] [[/ %mime] ui-css]]                      ::  how it looks
+          [%over %& [/ %'components.js'] [[/ %mime] components-js]]           ::  the kit components, welded into one file
+          [%over %& [/ %'TODO.md'] [[/ %mime] todo-md]]                       ::  the roadmap
+          [%fall %& [/ %'web.sig'] [[/ %sig] ~]]                             ::  the page's http binding
+          [%fall %| /requests empty-dir:loader]                             ::  one fiber per inbound http request
+          ::  permissions: the roads it asks for
+          ::
+          [%over %& [/ %'weir.json'] [[/ %json] (as-json:loader weir-mime)]]  ::  the roads it asks for, and why
+          ::  the relay machine: a supervisor, a client per relay, the index writer
+          ::
+          [%fall %& [/ %'main.sig'] [[/ %sig] ~]]                            ::  the supervisor: ensures a client per relay
+          [%fall %| /relays empty-dir:loader]                               ::  one client per relay, state written beside it
+          [%fall %& [/ %'index.sig'] [[/ %sig] ~]]                           ::  the one writer of feed.json
+          [%fall %& [/ %'feed.json'] [[/ %json] (feed-index ~ 0)]]           ::  the timeline as an index, newest first
+          ::  the tools: this nexus's own bundle, at /tools
+          ::
+          [%over %| /tools (seed-tools:nex-tools bundle)]                    ::  the nostr_* tools
+          ::  account state: the keypairs, the active one, what it sends
+          ::
+          [%fall %| /accounts empty-dir:loader]                             ::  one dir per keypair this ship holds
+          [%fall %& [/ %'me.json'] [[/ %json] me-init]]                      ::  which account every action signs as
+          [%fall %| /outbox empty-dir:loader]                               ::  events signed and sent, with each relay's verdict
+          ::  the event store and its derived indexes
+          ::
+          [%fall %| /events empty-dir:loader]                               ::  every event we hold, verbatim and immutable
+          [%fall %| /profiles empty-dir:loader]                             ::  each author's kind-0 metadata
+          [%fall %| /authors empty-dir:loader]                              ::  posts per author, newest first (derived)
+          [%fall %| /refs empty-dir:loader]                                 ::  replies, reposts, reactions per event (derived)
+          [%fall %| /tags empty-dir:loader]                                 ::  posts per tag (derived)
+          ::  seed and config
+          ::
+          [%over %& [/ %'defaults.json'] [[/ %json] defaults]]              ::  the starting relays and follows, from the source
+          [%fall %& [/ %'config.json'] [[/ %json] default-config]]          ::  supervisor interval, feed cap, relay urls
       ==
     ::
     ++  on-file
@@ -196,18 +202,20 @@
       ==
     --
 |%
-++  weir-json
+::  +components-js: the kit components welded into one served file. Each
+::  module is wrapped in a block so its top-level consts do not collide.
+++  components-js
+  ^-  mime
+  =/  wrap
+    |=  =mime  ^-  @
+    (rap 3 ~[123 10 q.q.mime 10 125 10])
+  :-  /application/javascript
+  %-  as-octs:mimes:html
+  (rap 3 ~[(wrap tg-js) (wrap md-js) (wrap dm-js) (wrap av-js) (wrap ep-js) (wrap pc-js) (wrap pt-js) (wrap pv-js)])
+::  +me-init: me.json's seed -- no account chosen yet.
+++  me-init
   ^-  json
-  =/  line  |=([r=@t w=@t] (pairs:enjs:format ~[['road' s+r] ['why' s+w]]))
-  %-  pairs:enjs:format
-  :~  :-  'poke'
-      :-  %a
-      :~  (line '/sys/bowl.sig' 'time + entropy')
-          (line '/sys/behn/' 'supervisor and reconnect timers')
-          (line '/sys/eyre/' 'serve the feed page over HTTP')
-          (line '/sys/iris/ws.ws-state' 'websockets to nostr relays')
-      ==
-  ==
+  (pairs:enjs:format ~[['current' s+'']])
 ::
 ::  +defaults: nostr/defaults.json as json; the seeds below read it
 ++  defaults
