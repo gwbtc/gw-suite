@@ -349,363 +349,15 @@
           ?+    action
               ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Unknown action')])
               (pure:m ~)
-              %'get-receive-address'
-            =/  req-net=@t
-              (fall (get-key:kv:html-utils 'net' args) 'testnet3')
-            ;<  lbls=labels:b329  bind:m  load-labels:h
-            =/  sa=(unit @t)  (get-simple-account:h lbls req-net)
-            ?~  sa
-              ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html '')])
-              (pure:m ~)
-            =/  acct-ref=@t  u.sa
-            =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
-            ;<  wstore=secrets  bind:m  load-secrets:h
-            =/  xprv=(unit @t)  (derive-xprv:aio lbls wstore acct-ref)
-            ?~  xprv
-              ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Cannot derive key')])
-              (pure:m ~)
-            =/  stype=script-type  (get-acct-script-type:aio lbls acct-ref)
-            =/  recv=(list [@ud address-data])
-              recv:(load-recv-chng:h lbls acct-ref)
-            ::  find local candidate: first addr with no/zero tx-count
-            =/  candidate-idx=@ud
-              |-
-              ?~  recv
-                (lent recv)
-              =/  [lidx=@ud dat=address-data]  i.recv
-              ?~  info.dat  lidx
-              ?:  =(0 tx-count.u.info.dat)  lidx
-              $(recv t.recv)
-            ::  verify against mempool, advance if used
-            (verify-receive-addr:h acct-ref u.xprv stype network recv candidate-idx eyre-id)
-              %'toggle-saved'
-            ;<  lbls=labels:b329  bind:m  load-labels:h
-            =/  xpub=(unit @t)  (get-simple-xpub:h lbls)
-            ?~  xpub
-              ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-              (pure:m ~)
-            =/  saved=?  (get-simple-saved:h lbls u.xpub)
-            =/  new-lbls=labels:b329  (set-simple-saved:h lbls u.xpub !saved)
-            ;<  ~  bind:m  (save-labels:h new-lbls)
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-            (pure:m ~)
-              %'refresh-wallet'
-            ::  refresh all pending + next-unused addresses
-            =/  req-net=@t
-              (fall (get-key:kv:html-utils 'net' args) 'testnet3')
-            ;<  lbls=labels:b329  bind:m  load-labels:h
-            =/  sa=(unit @t)  (get-simple-account:h lbls req-net)
-            ?~  sa
-              ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-              (pure:m ~)
-            =/  acct-ref=@t  u.sa
-            =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
-            =/  net=@ta  ;;(@ta network)
-            =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
-              (load-recv-chng:h lbls acct-ref)
-            ::  collect addresses needing refresh:
-            ::    - any address with pending activity (mempool, unconfirmed tx, broadcast)
-            ::    - next unused recv + chng (for gap-limit discovery)
-            ::
-            =/  txs=tx-map  (build-acct-tx-map:h lbls acct-ref)
-            ::  set of addresses involved in unconfirmed transactions
-            =/  unconf-addrs=(set @t)
-              =/  acc=(set @t)  ~
-              =/  txns=(list [txid=@t tx=transaction])  ~(tap by txs)
-              |-
-              ?~  txns  acc
-              ?.  ?=([%unconfirmed *] tx-status.tx.i.txns)  $(txns t.txns)
-              =/  out=(list @t)  (turn outputs.tx.i.txns |=(o=tx-output address.o))
-              =/  inp=(list @t)  (murn inputs.tx.i.txns |=(i=tx-input ?~(prevout.i ~ `address.u.prevout.i)))
-              $(txns t.txns, acc (~(gas in acc) (weld out inp)))
-            ::  +needs-refresh: does this address have any pending activity?
-            =/  needs-refresh
-              |=  dat=address-data
-              ?|  ::  involved in an unconfirmed transaction
-                  (~(has in unconf-addrs) addr.dat)
-                  ::  mempool activity (funded or spent)
-                  ?&  ?=(^ info.dat)
-                      |((gth mem-funded.u.info.dat 0) (gth mem-spent.u.info.dat 0))
-                  ==
-                  ::  mempool tx count (catches edge cases above might miss)
-                  ?&  ?=(^ info.dat)
-                      (gth mem-tx-count.u.info.dat 0)
-                  ==
-                  ::  new broadcast notification since last check
-                  (has-new-broadcast:aio lbls addr.dat)
-              ==
-            ::  scan recv + chng for addresses needing refresh
-            =/  from-recv=(list [chain=?(%recv %chng) idx=@ud])
-              %+  murn  recv
-              |=  [idx=@ud dat=address-data]
-              ^-  (unit [?(%recv %chng) @ud])
-              ?.  (needs-refresh dat)  ~
-              `[%recv idx]
-            =/  from-chng=(list [chain=?(%recv %chng) idx=@ud])
-              %+  murn  chng
-              |=  [idx=@ud dat=address-data]
-              ^-  (unit [?(%recv %chng) @ud])
-              ?.  (needs-refresh dat)  ~
-              `[%chng idx]
-            ::  find next unused address on each chain (for discovery)
-            =/  next-recv=@ud
-              =/  r  recv
-              |-
-              ?~  r  (lent recv)
-              =/  [lidx=@ud dat=address-data]  i.r
-              ?:  ?|  ?=(~ info.dat)
-                      =(0 (add tx-count.u.info.dat mem-tx-count.u.info.dat))
-                  ==
-                lidx
-              $(r t.r)
-            =/  next-chng=@ud
-              =/  c  chng
-              |-
-              ?~  c  (lent chng)
-              =/  [lidx=@ud dat=address-data]  i.c
-              ?:  ?|  ?=(~ info.dat)
-                      =(0 (add tx-count.u.info.dat mem-tx-count.u.info.dat))
-                  ==
-                lidx
-              $(c t.c)
-            ::  combine and deduplicate
-            =/  all=(list [chain=?(%recv %chng) idx=@ud])
-              ;:  weld
-                from-recv
-                from-chng
-                `(list [?(%recv %chng) @ud])`~[[%recv next-recv]]
-                `(list [?(%recv %chng) @ud])`~[[%chng next-chng]]
-              ==
-            =/  refresh-list=(list [chain=?(%recv %chng) idx=@ud])
-              =/  seen=(set [?(%recv %chng) @ud])  ~
-              =/  out=(list [chain=?(%recv %chng) idx=@ud])  ~
-              |-
-              ?~  all  (flop out)
-              ?:  (~(has in seen) i.all)  $(all t.all)
-              $(all t.all, seen (~(put in seen) i.all), out [i.all out])
-            ::  spawn refresh proc files
-            ;<  reg=proc-registry  bind:m  load-registry:h
-            =/  acct-procs=account-procs
-              (fall (~(get by accounts.reg) acct-ref) *account-procs)
-            ;<  now=@da  bind:m  get-time:io
-            |-
-            ?~  refresh-list
-              ;<  ~  bind:m  (save-registry:h reg)
-              ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-              (pure:m ~)
-            =/  [chain=?(%recv %chng) idx=@ud]  i.refresh-list
-            =/  rkey=@ta  (refresh-key:h chain idx)
-            ?:  (~(has by refresh.acct-procs) rkey)
-              $(refresh-list t.refresh-list)
-            ;<  eny=@uvJ  bind:m  get-entropy:io
-            =/  uuid=@ta  (short-id:h eny)
-            =/  proc-road=road:tarball  (nex-road:h [%& /proc (cat 3 uuid '.json')])
-            =/  proc-json=json
-              %-  pairs:enjs:format
-              :~  ['type' s+'refresh']
-                  ['account' s+acct-ref]
-                  ['network' s+net]
-                  ['chain' s+chain]
-                  ['index' (numb:enjs:format idx)]
-              ==
-            ;<  ~  bind:m
-              (make:io proc-road |+[[[/ %json] proc-json] ~])
-            =.  refresh.acct-procs  (~(put by refresh.acct-procs) rkey uuid)
-            =.  accounts.reg  (~(put by accounts.reg) acct-ref acct-procs)
-            $(refresh-list t.refresh-list)
-              %'refresh-address'
-            ::  refresh a single address by chain + index
-            =/  chain-raw=@t  (fall (get-key:kv:html-utils 'chain' args) 'recv')
-            =/  idx-raw=@t    (fall (get-key:kv:html-utils 'index' args) '0')
-            =/  chain=?(%recv %chng)
-              ?:(?=(%recv ;;(?(%recv %chng) (slav %tas chain-raw))) %recv %chng)
-            =/  idx=@ud  (fall (slaw %ud idx-raw) 0)
-            =/  req-net=@t
-              (fall (get-key:kv:html-utils 'net' args) 'testnet3')
-            ;<  lbls=labels:b329  bind:m  load-labels:h
-            =/  sa=(unit @t)  (get-simple-account:h lbls req-net)
-            ?~  sa
-              ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-              (pure:m ~)
-            =/  acct-ref=@t  u.sa
-            =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
-            =/  net=@ta  ;;(@ta network)
-            =/  rkey=@ta  (refresh-key:h chain idx)
-            ;<  reg=proc-registry  bind:m  load-registry:h
-            =/  acct-procs=account-procs
-              (fall (~(get by accounts.reg) acct-ref) *account-procs)
-            ?:  (~(has by refresh.acct-procs) rkey)
-              ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-              (pure:m ~)
-            ;<  eny=@uvJ  bind:m  get-entropy:io
-            =/  uuid=@ta  (short-id:h eny)
-            =/  proc-road=road:tarball  (nex-road:h [%& /proc (cat 3 uuid '.json')])
-            =/  proc-json=json
-              %-  pairs:enjs:format
-              :~  ['type' s+'refresh']
-                  ['account' s+acct-ref]
-                  ['network' s+net]
-                  ['chain' s+chain]
-                  ['index' (numb:enjs:format idx)]
-              ==
-            ;<  ~  bind:m
-              (make:io proc-road |+[[[/ %json] proc-json] ~])
-            =.  refresh.acct-procs  (~(put by refresh.acct-procs) rkey uuid)
-            =.  accounts.reg  (~(put by accounts.reg) acct-ref acct-procs)
-            ;<  ~  bind:m  (save-registry:h reg)
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-            (pure:m ~)
-              %'send-bitcoin'
-            ::  Build, sign, and broadcast a transaction
-            =/  address=@t
-              (fall (get-key:kv:html-utils 'address' args) '')
-            =/  amount-raw=@t
-              (fall (get-key:kv:html-utils 'amount' args) '0')
-            =/  fee-rate-raw=@t
-              (fall (get-key:kv:html-utils 'fee-rate' args) '2')
-            =/  req-net=@t
-              (fall (get-key:kv:html-utils 'net' args) 'testnet3')
-            =/  amount=@ud  (fall (rush amount-raw dem) 0)
-            =/  fee-rate=@ud  (fall (rush fee-rate-raw dem) 2)
-            ?:  |(=('' address) =(0 amount))
-              ;<  ~  bind:m
-                (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Missing address or amount')])
-              (pure:m ~)
-            ;<  lbls=labels:b329  bind:m  load-labels:h
-            =/  sa=(unit @t)  (get-simple-account:h lbls req-net)
-            ?~  sa
-              ;<  ~  bind:m
-                (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'No account for network')])
-              (pure:m ~)
-            =/  acct-ref=@t  u.sa
-            =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
-            ;<  wstore=secrets  bind:m  load-secrets:h
-            =/  xprv=(unit @t)  (derive-xprv:aio lbls wstore acct-ref)
-            ?~  xprv
-              ;<  ~  bind:m
-                (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Cannot derive key')])
-              (pure:m ~)
-            =/  stype=script-type  (get-acct-script-type:aio lbls acct-ref)
-            ::  derive next change address, label it, advance counter
-            =/  chng=(list [@ud address-data])
-              chng:(load-recv-chng:h lbls acct-ref)
-            =/  chng-simple=(list [idx=@ud addr=@t])
-              (turn chng |=([idx=@ud ad=address-data] [idx addr.ad]))
-            =/  next-idx=@ud
-              (get-next-change-index:aio chng-simple lbls acct-ref)
-            =/  change-addr=@t
-              %-  need
-              (derive-addr:aio u.xprv stype network 1 next-idx)
-            =/  acct-og=(unit parsed-origin:b329)  (get-acct-origin:aio lbls acct-ref)
-            =/  lbls=labels:b329
-              (label-derived-addr:aio lbls change-addr '' acct-og 1 next-idx acct-ref)
-            =/  lbls=labels:b329
-              (set-last-change:aio lbls acct-ref next-idx)
-            ;<  ~  bind:m  (save-labels:h lbls)
-            (simple-send:h acct-ref change-addr address amount fee-rate eyre-id)
-              %'rename-wallet'
-            =/  new-name=@t  (fall (get-key:kv:html-utils 'name' args) '')
-            ?:  =('' new-name)
-              ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Name required')])
-              (pure:m ~)
-            ;<  lbls=labels:b329  bind:m  load-labels:h
-            =/  xpub=(unit @t)  (get-simple-xpub:h lbls)
-            ?~  xpub
-              ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-              (pure:m ~)
-            =/  old-name=@t  (get-wallet-name:aio lbls u.xpub)
-            =/  old-lbl=@t  (rap 3 ~['gwbtc:wallet:' old-name])
-            =/  new-lbls=labels:b329  (~(del la:b329 lbls) %xpub u.xpub old-lbl)
-            =/  new-lbls=labels:b329
-              (~(put la:b329 new-lbls) [%xpub u.xpub (rap 3 ~['gwbtc:wallet:' new-name]) ~ ~ ~])
-            ;<  ~  bind:m  (save-labels:h new-lbls)
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-            (pure:m ~)
-              %'request-address'
-            ::  Request a receive address from another ship
-            =/  ship-name=@t
-              (fall (get-key:kv:html-utils 'ship' args) '')
-            =/  req-net=@t
-              (fall (get-key:kv:html-utils 'net' args) 'testnet3')
-            ?:  =('' ship-name)
-              ;<  ~  bind:m
-                (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Missing ship')])
-              (pure:m ~)
-            =/  target=(unit @p)  (slaw %p ship-name)
-            ?~  target
-              ;<  ~  bind:m
-                (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Invalid ship')])
-              (pure:m ~)
-            ~&  [%wallet %request-address %asking (scow %p u.target) req-net]
-            ::  clear old simple:send:active labels
-            ;<  lbls=labels:b329  bind:m  load-labels:h
-            =/  addr-list=(list [@t (set label-entry:b329)])
-              ~(tap by addr.lbls)
-            =/  cleaned=labels:b329
-              |-
-              ?~  addr-list  lbls
-              =/  [ref=@t entries=(set label-entry:b329)]  i.addr-list
-              =/  has-active=?
-                %+  lien  ~(tap in entries)
-                |=(e=label-entry:b329 =('simple:send:active' label.e))
-              ?.  has-active  $(addr-list t.addr-list)
-              %=  $
-                addr-list  t.addr-list
-                lbls  (~(del la:b329 lbls) %addr ref 'simple:send:active')
-              ==
-            ;<  ~  bind:m  (save-labels:h cleaned)
-            ::  poke target ship with address-request
-            =/  req-jon=json
-              %-  pairs:enjs:format
-              :~  ['action' s+'address-request']
-                  ['network' s+req-net]
-              ==
-            ;<  far=(unit lane:tarball)  bind:m  (resolve-link-on:io u.target '@wallet')
-            ?.  ?=([~ %| *] far)
-              (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'that ship has no wallet we can see')])
-            =/  req=load:remo:nexus
-              :_  [%poke [[/ %json] req-jon]]
-              [/remote-poke %& p.u.far %'main.sig']
-            ;<  ~  bind:m
-              (gall-poke:io [u.target %grubbery] grubbery-load+req)
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-            (pure:m ~)
-              %'offer-status'
-            ::  Check if we have a send:active address (from an offer)
-            ;<  lbls=labels:b329  bind:m  load-labels:h
-            =/  addr-list=(list [@t (set label-entry:b329)])
-              ~(tap by addr.lbls)
-            =/  active=(unit @t)
-              |-
-              ?~  addr-list  ~
-              =/  [ref=@t entries=(set label-entry:b329)]  i.addr-list
-              =/  has-active=?
-                %+  lien  ~(tap in entries)
-                |=(e=label-entry:b329 =('simple:send:active' label.e))
-              ?:  has-active  `ref
-              $(addr-list t.addr-list)
-            =/  body=@t
-              %-  en:json:html
-              ?~  active
-                [%o (~(gas by *(map @t json)) ~[['status' s+'waiting']])]
-              [%o (~(gas by *(map @t json)) ~[['status' s+'ready'] ['address' s+u.active]])]
-            ;<  ~  bind:m
-              (send-simple:http-res:io eyre-id [[200 ~[['content-type' 'application/json']]] `(as-octs:mimes:html body)])
-            (pure:m ~)
-              %'set-fee-rate'
-            =/  fee-raw=@t  (fall (get-key:kv:html-utils 'fee-rate' args) '2')
-            =/  req-net=@t  (fall (get-key:kv:html-utils 'net' args) 'testnet3')
-            =/  fee-val=@ud  (fall (rush fee-raw dem) 2)
-            ;<  lbls=labels:b329  bind:m  load-labels:h
-            =/  sa=(unit @t)  (get-simple-account:h lbls req-net)
-            ?~  sa
-              ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-              (pure:m ~)
-            =/  acct-ref=@t  u.sa
-            =/  new-lbls=labels:b329  (set-simple-fee:h lbls acct-ref fee-val)
-            ;<  ~  bind:m  (save-labels:h new-lbls)
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-            (pure:m ~)
+              %'get-receive-address' (get-receive-address:h eyre-id args)
+              %'toggle-saved'        (toggle-saved:h eyre-id args)
+              %'refresh-wallet'      (refresh-wallet:h eyre-id args)
+              %'refresh-address'     (refresh-address:h eyre-id args)
+              %'send-bitcoin'        (send-bitcoin:h eyre-id args)
+              %'rename-wallet'       (rename-wallet:h eyre-id args)
+              %'request-address'     (request-address:h eyre-id args)
+              %'offer-status'        (offer-status:h eyre-id args)
+              %'set-fee-rate'        (set-fee-rate:h eyre-id args)
           ==
         ::  route: /w/<wallet-key>/ → wallet detail page
         ?:  ?&  ?=([%w @ *] suffix)
@@ -1786,6 +1438,394 @@
     (spawn-refreshes all-addrs ra-lbls acct-ref reg)
   ;<  ~  bind:m  (save-registry reg)
   (pure:m ~)
+::  POST /simple handlers: one fiber per form action on the simple wallet
+::  page. Each reads the form args it needs and sends its own response.
+::
+++  get-receive-address
+  |=  [eyre-id=@ta args=key-value-list:kv:html-utils]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  req-net=@t
+    (fall (get-key:kv:html-utils 'net' args) 'testnet3')
+  ;<  lbls=labels:b329  bind:m  load-labels
+  =/  sa=(unit @t)  (get-simple-account lbls req-net)
+  ?~  sa
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html '')])
+    (pure:m ~)
+  =/  acct-ref=@t  u.sa
+  =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
+  ;<  wstore=secrets  bind:m  load-secrets
+  =/  xprv=(unit @t)  (derive-xprv:aio lbls wstore acct-ref)
+  ?~  xprv
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Cannot derive key')])
+    (pure:m ~)
+  =/  stype=script-type  (get-acct-script-type:aio lbls acct-ref)
+  =/  recv=(list [@ud address-data])
+    recv:(load-recv-chng lbls acct-ref)
+  ::  find local candidate: first addr with no/zero tx-count
+  =/  candidate-idx=@ud
+    |-
+    ?~  recv
+      (lent recv)
+    =/  [lidx=@ud dat=address-data]  i.recv
+    ?~  info.dat  lidx
+    ?:  =(0 tx-count.u.info.dat)  lidx
+    $(recv t.recv)
+  ::  verify against mempool, advance if used
+  (verify-receive-addr acct-ref u.xprv stype network recv candidate-idx eyre-id)
+++  toggle-saved
+  |=  [eyre-id=@ta args=key-value-list:kv:html-utils]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ;<  lbls=labels:b329  bind:m  load-labels
+  =/  xpub=(unit @t)  (get-simple-xpub lbls)
+  ?~  xpub
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+    (pure:m ~)
+  =/  saved=?  (get-simple-saved lbls u.xpub)
+  =/  new-lbls=labels:b329  (set-simple-saved lbls u.xpub !saved)
+  ;<  ~  bind:m  (save-labels new-lbls)
+  ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+  (pure:m ~)
+++  refresh-wallet
+  |=  [eyre-id=@ta args=key-value-list:kv:html-utils]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ::  refresh all pending + next-unused addresses
+  =/  req-net=@t
+    (fall (get-key:kv:html-utils 'net' args) 'testnet3')
+  ;<  lbls=labels:b329  bind:m  load-labels
+  =/  sa=(unit @t)  (get-simple-account lbls req-net)
+  ?~  sa
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+    (pure:m ~)
+  =/  acct-ref=@t  u.sa
+  =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
+  =/  net=@ta  ;;(@ta network)
+  =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
+    (load-recv-chng lbls acct-ref)
+  ::  collect addresses needing refresh:
+  ::    - any address with pending activity (mempool, unconfirmed tx, broadcast)
+  ::    - next unused recv + chng (for gap-limit discovery)
+  ::
+  =/  txs=tx-map  (build-acct-tx-map lbls acct-ref)
+  ::  set of addresses involved in unconfirmed transactions
+  =/  unconf-addrs=(set @t)
+    =/  acc=(set @t)  ~
+    =/  txns=(list [txid=@t tx=transaction])  ~(tap by txs)
+    |-
+    ?~  txns  acc
+    ?.  ?=([%unconfirmed *] tx-status.tx.i.txns)  $(txns t.txns)
+    =/  out=(list @t)  (turn outputs.tx.i.txns |=(o=tx-output address.o))
+    =/  inp=(list @t)  (murn inputs.tx.i.txns |=(i=tx-input ?~(prevout.i ~ `address.u.prevout.i)))
+    $(txns t.txns, acc (~(gas in acc) (weld out inp)))
+  ::  +needs-refresh: does this address have any pending activity?
+  =/  needs-refresh
+    |=  dat=address-data
+    ?|  ::  involved in an unconfirmed transaction
+        (~(has in unconf-addrs) addr.dat)
+        ::  mempool activity (funded or spent)
+        ?&  ?=(^ info.dat)
+            |((gth mem-funded.u.info.dat 0) (gth mem-spent.u.info.dat 0))
+        ==
+        ::  mempool tx count (catches edge cases above might miss)
+        ?&  ?=(^ info.dat)
+            (gth mem-tx-count.u.info.dat 0)
+        ==
+        ::  new broadcast notification since last check
+        (has-new-broadcast:aio lbls addr.dat)
+    ==
+  ::  scan recv + chng for addresses needing refresh
+  =/  from-recv=(list [chain=?(%recv %chng) idx=@ud])
+    %+  murn  recv
+    |=  [idx=@ud dat=address-data]
+    ^-  (unit [?(%recv %chng) @ud])
+    ?.  (needs-refresh dat)  ~
+    `[%recv idx]
+  =/  from-chng=(list [chain=?(%recv %chng) idx=@ud])
+    %+  murn  chng
+    |=  [idx=@ud dat=address-data]
+    ^-  (unit [?(%recv %chng) @ud])
+    ?.  (needs-refresh dat)  ~
+    `[%chng idx]
+  ::  find next unused address on each chain (for discovery)
+  =/  next-recv=@ud
+    =/  r  recv
+    |-
+    ?~  r  (lent recv)
+    =/  [lidx=@ud dat=address-data]  i.r
+    ?:  ?|  ?=(~ info.dat)
+            =(0 (add tx-count.u.info.dat mem-tx-count.u.info.dat))
+        ==
+      lidx
+    $(r t.r)
+  =/  next-chng=@ud
+    =/  c  chng
+    |-
+    ?~  c  (lent chng)
+    =/  [lidx=@ud dat=address-data]  i.c
+    ?:  ?|  ?=(~ info.dat)
+            =(0 (add tx-count.u.info.dat mem-tx-count.u.info.dat))
+        ==
+      lidx
+    $(c t.c)
+  ::  combine and deduplicate
+  =/  all=(list [chain=?(%recv %chng) idx=@ud])
+    ;:  weld
+      from-recv
+      from-chng
+      `(list [?(%recv %chng) @ud])`~[[%recv next-recv]]
+      `(list [?(%recv %chng) @ud])`~[[%chng next-chng]]
+    ==
+  =/  refresh-list=(list [chain=?(%recv %chng) idx=@ud])
+    =/  seen=(set [?(%recv %chng) @ud])  ~
+    =/  out=(list [chain=?(%recv %chng) idx=@ud])  ~
+    |-
+    ?~  all  (flop out)
+    ?:  (~(has in seen) i.all)  $(all t.all)
+    $(all t.all, seen (~(put in seen) i.all), out [i.all out])
+  ::  spawn refresh proc files
+  ;<  reg=proc-registry  bind:m  load-registry
+  =/  acct-procs=account-procs
+    (fall (~(get by accounts.reg) acct-ref) *account-procs)
+  ;<  now=@da  bind:m  get-time:io
+  |-
+  ?~  refresh-list
+    ;<  ~  bind:m  (save-registry reg)
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+    (pure:m ~)
+  =/  [chain=?(%recv %chng) idx=@ud]  i.refresh-list
+  =/  rkey=@ta  (refresh-key chain idx)
+  ?:  (~(has by refresh.acct-procs) rkey)
+    $(refresh-list t.refresh-list)
+  ;<  eny=@uvJ  bind:m  get-entropy:io
+  =/  uuid=@ta  (short-id eny)
+  =/  proc-road=road:tarball  (nex-road [%& /proc (cat 3 uuid '.json')])
+  =/  proc-json=json
+    %-  pairs:enjs:format
+    :~  ['type' s+'refresh']
+        ['account' s+acct-ref]
+        ['network' s+net]
+        ['chain' s+chain]
+        ['index' (numb:enjs:format idx)]
+    ==
+  ;<  ~  bind:m
+    (make:io proc-road |+[[[/ %json] proc-json] ~])
+  =.  refresh.acct-procs  (~(put by refresh.acct-procs) rkey uuid)
+  =.  accounts.reg  (~(put by accounts.reg) acct-ref acct-procs)
+  $(refresh-list t.refresh-list)
+++  refresh-address
+  |=  [eyre-id=@ta args=key-value-list:kv:html-utils]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ::  refresh a single address by chain + index
+  =/  chain-raw=@t  (fall (get-key:kv:html-utils 'chain' args) 'recv')
+  =/  idx-raw=@t    (fall (get-key:kv:html-utils 'index' args) '0')
+  =/  chain=?(%recv %chng)
+    ?:(?=(%recv ;;(?(%recv %chng) (slav %tas chain-raw))) %recv %chng)
+  =/  idx=@ud  (fall (slaw %ud idx-raw) 0)
+  =/  req-net=@t
+    (fall (get-key:kv:html-utils 'net' args) 'testnet3')
+  ;<  lbls=labels:b329  bind:m  load-labels
+  =/  sa=(unit @t)  (get-simple-account lbls req-net)
+  ?~  sa
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+    (pure:m ~)
+  =/  acct-ref=@t  u.sa
+  =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
+  =/  net=@ta  ;;(@ta network)
+  =/  rkey=@ta  (refresh-key chain idx)
+  ;<  reg=proc-registry  bind:m  load-registry
+  =/  acct-procs=account-procs
+    (fall (~(get by accounts.reg) acct-ref) *account-procs)
+  ?:  (~(has by refresh.acct-procs) rkey)
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+    (pure:m ~)
+  ;<  eny=@uvJ  bind:m  get-entropy:io
+  =/  uuid=@ta  (short-id eny)
+  =/  proc-road=road:tarball  (nex-road [%& /proc (cat 3 uuid '.json')])
+  =/  proc-json=json
+    %-  pairs:enjs:format
+    :~  ['type' s+'refresh']
+        ['account' s+acct-ref]
+        ['network' s+net]
+        ['chain' s+chain]
+        ['index' (numb:enjs:format idx)]
+    ==
+  ;<  ~  bind:m
+    (make:io proc-road |+[[[/ %json] proc-json] ~])
+  =.  refresh.acct-procs  (~(put by refresh.acct-procs) rkey uuid)
+  =.  accounts.reg  (~(put by accounts.reg) acct-ref acct-procs)
+  ;<  ~  bind:m  (save-registry reg)
+  ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+  (pure:m ~)
+++  send-bitcoin
+  |=  [eyre-id=@ta args=key-value-list:kv:html-utils]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ::  Build, sign, and broadcast a transaction
+  =/  address=@t
+    (fall (get-key:kv:html-utils 'address' args) '')
+  =/  amount-raw=@t
+    (fall (get-key:kv:html-utils 'amount' args) '0')
+  =/  fee-rate-raw=@t
+    (fall (get-key:kv:html-utils 'fee-rate' args) '2')
+  =/  req-net=@t
+    (fall (get-key:kv:html-utils 'net' args) 'testnet3')
+  =/  amount=@ud  (fall (rush amount-raw dem) 0)
+  =/  fee-rate=@ud  (fall (rush fee-rate-raw dem) 2)
+  ?:  |(=('' address) =(0 amount))
+    ;<  ~  bind:m
+      (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Missing address or amount')])
+    (pure:m ~)
+  ;<  lbls=labels:b329  bind:m  load-labels
+  =/  sa=(unit @t)  (get-simple-account lbls req-net)
+  ?~  sa
+    ;<  ~  bind:m
+      (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'No account for network')])
+    (pure:m ~)
+  =/  acct-ref=@t  u.sa
+  =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
+  ;<  wstore=secrets  bind:m  load-secrets
+  =/  xprv=(unit @t)  (derive-xprv:aio lbls wstore acct-ref)
+  ?~  xprv
+    ;<  ~  bind:m
+      (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Cannot derive key')])
+    (pure:m ~)
+  =/  stype=script-type  (get-acct-script-type:aio lbls acct-ref)
+  ::  derive next change address, label it, advance counter
+  =/  chng=(list [@ud address-data])
+    chng:(load-recv-chng lbls acct-ref)
+  =/  chng-simple=(list [idx=@ud addr=@t])
+    (turn chng |=([idx=@ud ad=address-data] [idx addr.ad]))
+  =/  next-idx=@ud
+    (get-next-change-index:aio chng-simple lbls acct-ref)
+  =/  change-addr=@t
+    %-  need
+    (derive-addr:aio u.xprv stype network 1 next-idx)
+  =/  acct-og=(unit parsed-origin:b329)  (get-acct-origin:aio lbls acct-ref)
+  =/  lbls=labels:b329
+    (label-derived-addr:aio lbls change-addr '' acct-og 1 next-idx acct-ref)
+  =/  lbls=labels:b329
+    (set-last-change:aio lbls acct-ref next-idx)
+  ;<  ~  bind:m  (save-labels lbls)
+  (simple-send acct-ref change-addr address amount fee-rate eyre-id)
+++  rename-wallet
+  |=  [eyre-id=@ta args=key-value-list:kv:html-utils]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  new-name=@t  (fall (get-key:kv:html-utils 'name' args) '')
+  ?:  =('' new-name)
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Name required')])
+    (pure:m ~)
+  ;<  lbls=labels:b329  bind:m  load-labels
+  =/  xpub=(unit @t)  (get-simple-xpub lbls)
+  ?~  xpub
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+    (pure:m ~)
+  =/  old-name=@t  (get-wallet-name:aio lbls u.xpub)
+  =/  old-lbl=@t  (rap 3 ~['gwbtc:wallet:' old-name])
+  =/  new-lbls=labels:b329  (~(del la:b329 lbls) %xpub u.xpub old-lbl)
+  =/  new-lbls=labels:b329
+    (~(put la:b329 new-lbls) [%xpub u.xpub (rap 3 ~['gwbtc:wallet:' new-name]) ~ ~ ~])
+  ;<  ~  bind:m  (save-labels new-lbls)
+  ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+  (pure:m ~)
+++  request-address
+  |=  [eyre-id=@ta args=key-value-list:kv:html-utils]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ::  Request a receive address from another ship
+  =/  ship-name=@t
+    (fall (get-key:kv:html-utils 'ship' args) '')
+  =/  req-net=@t
+    (fall (get-key:kv:html-utils 'net' args) 'testnet3')
+  ?:  =('' ship-name)
+    ;<  ~  bind:m
+      (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Missing ship')])
+    (pure:m ~)
+  =/  target=(unit @p)  (slaw %p ship-name)
+  ?~  target
+    ;<  ~  bind:m
+      (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Invalid ship')])
+    (pure:m ~)
+  ~&  [%wallet %request-address %asking (scow %p u.target) req-net]
+  ::  clear old simple:send:active labels
+  ;<  lbls=labels:b329  bind:m  load-labels
+  =/  addr-list=(list [@t (set label-entry:b329)])
+    ~(tap by addr.lbls)
+  =/  cleaned=labels:b329
+    |-
+    ?~  addr-list  lbls
+    =/  [ref=@t entries=(set label-entry:b329)]  i.addr-list
+    =/  has-active=?
+      %+  lien  ~(tap in entries)
+      |=(e=label-entry:b329 =('simple:send:active' label.e))
+    ?.  has-active  $(addr-list t.addr-list)
+    %=  $
+      addr-list  t.addr-list
+      lbls  (~(del la:b329 lbls) %addr ref 'simple:send:active')
+    ==
+  ;<  ~  bind:m  (save-labels cleaned)
+  ::  poke target ship with address-request
+  =/  req-jon=json
+    %-  pairs:enjs:format
+    :~  ['action' s+'address-request']
+        ['network' s+req-net]
+    ==
+  ;<  far=(unit lane:tarball)  bind:m  (resolve-link-on:io u.target '@wallet')
+  ?.  ?=([~ %| *] far)
+    (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'that ship has no wallet we can see')])
+  =/  req=load:remo:nexus
+    :_  [%poke [[/ %json] req-jon]]
+    [/remote-poke %& p.u.far %'main.sig']
+  ;<  ~  bind:m
+    (gall-poke:io [u.target %grubbery] grubbery-load+req)
+  ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+  (pure:m ~)
+++  offer-status
+  |=  [eyre-id=@ta args=key-value-list:kv:html-utils]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ::  Check if we have a send:active address (from an offer)
+  ;<  lbls=labels:b329  bind:m  load-labels
+  =/  addr-list=(list [@t (set label-entry:b329)])
+    ~(tap by addr.lbls)
+  =/  active=(unit @t)
+    |-
+    ?~  addr-list  ~
+    =/  [ref=@t entries=(set label-entry:b329)]  i.addr-list
+    =/  has-active=?
+      %+  lien  ~(tap in entries)
+      |=(e=label-entry:b329 =('simple:send:active' label.e))
+    ?:  has-active  `ref
+    $(addr-list t.addr-list)
+  =/  body=@t
+    %-  en:json:html
+    ?~  active
+      [%o (~(gas by *(map @t json)) ~[['status' s+'waiting']])]
+    [%o (~(gas by *(map @t json)) ~[['status' s+'ready'] ['address' s+u.active]])]
+  ;<  ~  bind:m
+    (send-simple:http-res:io eyre-id [[200 ~[['content-type' 'application/json']]] `(as-octs:mimes:html body)])
+  (pure:m ~)
+++  set-fee-rate
+  |=  [eyre-id=@ta args=key-value-list:kv:html-utils]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  fee-raw=@t  (fall (get-key:kv:html-utils 'fee-rate' args) '2')
+  =/  req-net=@t  (fall (get-key:kv:html-utils 'net' args) 'testnet3')
+  =/  fee-val=@ud  (fall (rush fee-raw dem) 2)
+  ;<  lbls=labels:b329  bind:m  load-labels
+  =/  sa=(unit @t)  (get-simple-account lbls req-net)
+  ?~  sa
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+    (pure:m ~)
+  =/  acct-ref=@t  u.sa
+  =/  new-lbls=labels:b329  (set-simple-fee lbls acct-ref fee-val)
+  ;<  ~  bind:m  (save-labels new-lbls)
+  ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+  (pure:m ~)
+::
 ::
 ::  +handle-account-action: dispatch account-specific actions
 ::
