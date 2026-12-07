@@ -216,59 +216,37 @@
         =/  suffix=path
           %+  skip  (slag (lent prefix) site)
           |=(s=@ta =('' s))
-        ::  route: / → wallet list page
-        ?~  suffix  (serve-wallet-list:h eyre-id nexus-root)
-        ::  route: /price → what this ship last learned a bitcoin is
-        ::  worth. It only READS: a page load must never wait on someone
-        ::  else's server, so the fetching is a loop of its own
-        ::  (price.sig) and this serves whatever it last wrote.
-        ?:  ?=([%price ~] suffix)  (serve-price:h eyre-id nexus-root)
-        ::  route: /verify?txid= → is this transaction in a block this
-        ::  ship checked itself? Asks @spv, which holds no network road:
-        ::  the answer is a merkle branch folded against a header whose
-        ::  proof of work was tested here, not a provider's assurance.
+        ::  /price serves what this ship last learned a bitcoin is worth.
+        ::  It only READS: a page load must never wait on someone else's
+        ::  server, so the fetching is a loop of its own (price.sig) and
+        ::  this serves whatever it last wrote.
         ::
-        ::  "unverified" is not "false". A transaction older than @spv's
+        ::  /verify?txid= asks @spv, which holds no network road: the
+        ::  answer is a merkle branch folded against a header whose proof
+        ::  of work was tested here, not a provider's assurance. And
+        ::  "unverified" is not "false" -- a transaction older than @spv's
         ::  checkpoint cannot be vouched for either way, and says so.
-        ?:  ?=([%verify ~] suffix)  (serve-verify:h eyre-id nexus-root args)
-        ::  route: /qrcode.min.js → the vendored qr library. Served from
-        ::  the desk so the signing page loads no third-party script.
-        ?:  ?=([%'qrcode.min.js' ~] suffix)  (serve-qrcode:h eyre-id)
-        ::  route: /simple → simple wallet page
-        ?:  ?=([%simple ~] suffix)  (serve-simple:h eyre-id req prefix args)
-        ::  route: /w/<wallet-key>/ → wallet detail page
-        ?:  ?&  ?=([%w @ *] suffix)
-                =(~ t.t.suffix)
-            ==
-          (serve-wallet:h eyre-id req i.t.suffix)
-        ::  route: /a/<account-key>/ → account page
-        ?:  ?&  ?=([%a @ *] suffix)
-                =(~ t.t.suffix)
-            ==
-          (serve-account:h eyre-id nexus-root i.t.suffix)
-        ::  route: /a/<account-key>/send → send page
-        ?:  ?=([%a @ %send ~] suffix)
-          (serve-send:h eyre-id nexus-root i.t.suffix)
-        ::  route: /a/<account-key>/send/stream → SSE for send page
-        ?:  ?=([%a @ %send %stream ~] suffix)
-          (serve-send-stream:h eyre-id req i.t.suffix)
-        ::  route: /a/<account-key>/stream → SSE for live updates
-        ?:  ?=([%a @ %stream ~] suffix)
-          (serve-account-stream:h eyre-id req i.t.suffix)
-        ::  route: /a/<account-key>/addr/<chain>/<idx>/stream → SSE for address
-        ?:  ?=([%a @ %addr @ @ %stream ~] suffix)
-          %-  serve-addr-stream:h
-          [eyre-id req i.t.suffix i.t.t.t.suffix i.t.t.t.t.suffix]
-        ::  route: /a/<account-key>/addr/<chain>/<idx> → address detail
-        ?:  ?=([%a @ %addr @ @ ~] suffix)
-          %-  serve-addr:h
-          [eyre-id nexus-root i.t.suffix i.t.t.t.suffix i.t.t.t.t.suffix]
-        ::  route: /a/<account-key>/tx/<txid> → transaction detail
-        ?:  ?=([%a @ %tx @ ~] suffix)
-          (serve-tx:h eyre-id nexus-root i.t.suffix i.t.t.t.suffix)
-        ::  unknown route
-        ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Not found')])
-        (pure:m ~)
+        ::
+        ::  /qrcode.min.js is the vendored qr library, served from the desk
+        ::  so the signing page loads no third-party script.
+        ::
+        =/  =route  (parse-route:h suffix)
+        ?-    -.route
+            %wallet-list     (serve-wallet-list:h eyre-id nexus-root)
+            %price           (serve-price:h eyre-id nexus-root)
+            %verify          (serve-verify:h eyre-id nexus-root args)
+            %qrcode          (serve-qrcode:h eyre-id)
+            %simple          (serve-simple:h eyre-id req prefix args)
+            %wallet          (serve-wallet:h eyre-id req xpub.route)
+            %account         (serve-account:h eyre-id nexus-root acct.route)
+            %send            (serve-send:h eyre-id nexus-root acct.route)
+            %send-stream     (serve-send-stream:h eyre-id req acct.route)
+            %account-stream  (serve-account-stream:h eyre-id req acct.route)
+            %addr-stream     (serve-addr-stream:h eyre-id req acct.route chain.route idx.route)
+            %addr            (serve-addr:h eyre-id nexus-root acct.route chain.route idx.route)
+            %tx              (serve-tx:h eyre-id nexus-root acct.route txid.route)
+            %unknown         (serve-not-found:h eyre-id)
+        ==
       ==
     --
 ::  wallet helpers
@@ -688,6 +666,48 @@
   =.  accounts.reg  (~(put by accounts.reg) acct-ref acct-procs)
   ;<  ~  bind:m  (save-registry reg)
   $(account-idx +(account-idx))
+::  +route: a url under /groundwire/wallet parsed into the page it asks
+::  for, carrying the segments that name what to render. %unknown is any
+::  url that matches no route.
+::
++$  route
+  $%  [%wallet-list ~]
+      [%price ~]
+      [%verify ~]
+      [%qrcode ~]
+      [%simple ~]
+      [%wallet xpub=@t]
+      [%account acct=@ta]
+      [%send acct=@ta]
+      [%send-stream acct=@ta]
+      [%account-stream acct=@ta]
+      [%addr-stream acct=@ta chain=@ta idx=@ta]
+      [%addr acct=@ta chain=@ta idx=@ta]
+      [%tx acct=@ta txid=@ta]
+      [%unknown ~]
+  ==
+::  +parse-route: read the url suffix into the route it names. The account
+::  key head is carried undotted, the way the url spells it; each serve
+::  fiber appends the .wallet_account suffix it needs.
+::
+++  parse-route
+  |=  suffix=path
+  ^-  route
+  ?+    suffix  [%unknown ~]
+      ~                           [%wallet-list ~]
+      [%price ~]                  [%price ~]
+      [%verify ~]                 [%verify ~]
+      [%'qrcode.min.js' ~]        [%qrcode ~]
+      [%simple ~]                 [%simple ~]
+      [%w @ ~]                    [%wallet i.t.suffix]
+      [%a @ ~]                    [%account i.t.suffix]
+      [%a @ %send ~]              [%send i.t.suffix]
+      [%a @ %send %stream ~]      [%send-stream i.t.suffix]
+      [%a @ %stream ~]            [%account-stream i.t.suffix]
+      [%a @ %addr @ @ %stream ~]  [%addr-stream i.t.suffix i.t.t.t.suffix i.t.t.t.t.suffix]
+      [%a @ %addr @ @ ~]          [%addr i.t.suffix i.t.t.t.suffix i.t.t.t.t.suffix]
+      [%a @ %tx @ ~]              [%tx i.t.suffix i.t.t.t.suffix]
+  ==
 ::  +action: a wallet poke parsed into its kind. the leaf actions carry
 ::  nothing -- their handlers read the fields they need from the poke body.
 ::  %account carries its subtype; %unknown, the name that matched none.
@@ -2872,6 +2892,13 @@
     %+  send-simple:http-res:io  eyre-id
     :-  [200 ~[['content-type' 'application/json']]]
     `(as-octs:mimes:html (en:json:html out))
+  (pure:m ~)
+::
+++  serve-not-found
+  |=  [eyre-id=@ta]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Not found')])
   (pure:m ~)
 ::
 ++  serve-qrcode
