@@ -2876,7 +2876,6 @@
   =/  wals=(list wallet-data)  (secrets-to-wallets sec)
   ;<  ~  bind:m  (send-html eyre-id (wallet-page:sail nexus-root wals lbls sec))
   (pure:m ~)
-::
 ::  +serve-price: what this ship last learned a bitcoin is worth. Only
 ::  reads: a page load must never wait on someone else's server, so
 ::  price.json keeps itself current and this serves what it last wrote.
@@ -2901,7 +2900,6 @@
     :-  [200 ~[['content-type' 'application/json']]]
     `(as-octs:mimes:html (en:json:html cached))
   (pure:m ~)
-::
 ::  +serve-verify: is this transaction in a block this ship checked
 ::  itself? Asks @spv, which holds no network road: the answer is a
 ::  merkle branch folded against a header whose proof of work was
@@ -2938,7 +2936,6 @@
     :-  [200 ~[['content-type' 'application/json']]]
     `(as-octs:mimes:html (en:json:html out))
   (pure:m ~)
-::
 ::  +serve-qrcode: the vendored qr library, served from the desk so the
 ::  signing page loads no third-party script.
 ::
@@ -3180,7 +3177,6 @@
     (fall hit [0 %recv *address-data])
   ;<  ~  bind:m  (send-html eyre-id (tx-detail-page:sail nexus-root u.tx hit-idx hit-chain dat network akh txs))
   (pure:m ~)
-::
 ::  +serve-send-stream: SSE stream for send page
 ::
 ++  serve-send-stream
