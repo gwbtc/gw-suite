@@ -195,11 +195,15 @@
           ::  /ui/requests/*: individual HTTP request handlers
           ::
           [[%ui %requests ~] @]
+        :: extract relevent request data
+        ::
         =/  eyre-id=@ta  name.rail
         ;<  [src=@p req=inbound-request:eyre]  bind:m  (get-state-as:io ,[src=@p inbound-request:eyre])
         ;<  our=@p  bind:m  get-our:io
+        ::  forbidden if not us
+        ::
         ?.  =(src our)
-          ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[403 ~] `(as-octs:mimes:html 'Forbidden')])
+          ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Forbidden')])
           (pure:m ~)
         ::  our own address from grant.json (here:sh), NOT a %here walk —
         ::  the sandbox grants no peek /, so the walk would crash. ~ before
@@ -214,9 +218,7 @@
         =/  nexus-root=tape  (trip u.base)
         =/  [site=path args=quay:eyre]  (parse-url:http-utils url.request.req)
         =/  prefix=path  /groundwire/wallet
-        =/  suffix=path
-          %+  skip  (slag (lent prefix) site)
-          |=(s=@ta =('' s))
+        =/  suffix=path  (skip (slag (lent prefix) site) |=(s=@ta =('' s)))
         ::  /price serves what this ship last learned a bitcoin is worth.
         ::  It only READS: a page load must never wait on someone else's
         ::  server, so price.json keeps itself current and this serves
