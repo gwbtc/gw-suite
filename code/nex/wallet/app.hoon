@@ -79,10 +79,9 @@
           [%fall %& [/ %'ptsts.wallet_ptsts'] [[/wallet %ptsts] *(map @t ptst:taproot)]]     ::  partially-signed taproot transactions
           [%fall %& [/ %'registry.wallet_registry'] [[/wallet %registry] *proc-registry]]   ::  the scan/refresh procs in flight
           [%fall %| /proc empty-dir:loader]                                      ::  one fiber per running proc
-          ::  price: the last BTC/USD, and the loop that keeps it current
+          ::  price
           ::
-          [%fall %& [/ %'price.json'] [[/ %json] [%o ~]]]                        ::  the last BTC/USD this ship fetched, and when
-          [%over %& [/ %'price.sig'] [[/ %sig] ~]]                               ::  the loop that refreshes it (%over so a code change respins it)
+          [%fall %& [/ %'price.json'] [[/ %json] [%o ~]]]                        ::  the last BTC/USD this ship fetched, and when; refreshes itself
           ::  the rest
           ::
           [%fall %& [/ %'offer-log.json'] [[/ %json] [%a ~]]]                    ::  addresses offered to us by other ships
@@ -151,13 +150,16 @@
           %refresh   (handle-refresh-proc:h prev)
           %discover  (handle-discover-proc:h prev)
         ==
-          ::  price.sig: keep what a bitcoin is worth roughly current.
-          ::  Asked of the same provider the wallet reads the chain from,
-          ::  so the wallet speaks to exactly one stranger. Every five
-          ::  minutes, forever; a failed fetch leaves the last good price
-          ::  standing and tries again at the next tick.
+          ::  price.json: what a bitcoin is worth, kept current by its own
+          ::  fiber. Asked of the same provider the wallet reads the chain
+          ::  from, so the wallet speaks to exactly one stranger. Every
+          ::  five minutes, forever.
           ::
-          [~ %'price.sig']
+          ::  The grub writes itself, so what it holds and when it last
+          ::  changed are one observable: anyone watching it sees the
+          ::  refresh, and a failed fetch records why in place of a price.
+          ::
+          [~ %'price.json']
         |-
         ::  the wallet no longer fetches: it asks @esplora, which is the
         ::  only thing here that talks to the internet
@@ -180,8 +182,7 @@
           (pure:n ?~(usd |+(pairs:enjs:format ~[['no-usd' u.body]]) &+u.usd))
         ;<  now=@da  bind:m  get-time:io
         ;<  ~  bind:m
-          %+  put:io  (nex-road [%& ~ %'price.json'])
-          :-  [/ %json]
+          %-  replace:io
           ?:  ?=(%& -.got)
             (pairs:enjs:format ~[['usd' (numb:enjs:format p.got)] ['at' s+(scot %da now)]])
           ::  why there is no price, written where it can be read
@@ -218,8 +219,8 @@
           |=(s=@ta =('' s))
         ::  /price serves what this ship last learned a bitcoin is worth.
         ::  It only READS: a page load must never wait on someone else's
-        ::  server, so the fetching is a loop of its own (price.sig) and
-        ::  this serves whatever it last wrote.
+        ::  server, so price.json keeps itself current and this serves
+        ::  whatever it last wrote.
         ::
         ::  /verify?txid= asks @spv, which holds no network road: the
         ::  answer is a merkle branch folded against a header whose proof
