@@ -130,6 +130,27 @@
               %account                  (handle-account-action:h json (~(dog jo:json-utils json) /account so:dejs:format))
           ==
         $
+        ::  /ui/http.sig: bind /groundwire/wallet/ and dispatch requests
+        ::
+          [[%ui ~] %'http.sig']
+        ;<  ~  bind:m  (bind-http-self:io ~ /groundwire/wallet)
+        http-dispatch:io
+        ::  /proc/*: generic process handler — dispatches on type in state
+        ::
+          [[%proc ~] @]
+        ;<  prev-state=vase  bind:m  get-state:io
+        =/  prev=json  !<(json prev-state)
+        =/  proc-type=@t  (~(dug jo:json-utils prev) /type so:dejs:format '')
+        ?+  proc-type
+          ~&  >>  [%wallet %proc %unknown-type proc-type]
+          (pure:m ~) :: (pure:m ~) deletes this grub
+          ::
+          %paused    stay:m
+          %send      (on-send-proc:h prev)
+          %scan      (handle-scan-proc:h prev)
+          %refresh   (handle-refresh-proc:h prev)
+          %discover  (handle-discover-proc:h prev)
+        ==
           ::  price.sig: keep what a bitcoin is worth roughly current.
           ::  Asked of the same provider the wallet reads the chain from,
           ::  so the wallet speaks to exactly one stranger. Every five
@@ -170,12 +191,6 @@
           ==
         ;<  ~  bind:m  (sleep:io ~m5)
         $
-          ::  /ui/http.sig: bind /groundwire/wallet/ and dispatch requests
-          ::
-          [[%ui ~] %'http.sig']
-        =/  prefix=path  /groundwire/wallet
-        ;<  ~  bind:m  (bind-http-self:io [~ prefix])
-        http-dispatch:io
           ::  /ui/requests/*: individual HTTP request handlers
           ::
           [[%ui %requests ~] @]
@@ -272,7 +287,77 @@
         ::  route: /simple → simple wallet page
         ?:  ?=([%simple ~] suffix)
           ?:  ?=(%'GET' method.request.req)
-            (serve-simple:h eyre-id args prefix)
+            ;<  lbls=labels:b329  bind:m  load-labels:h
+            ;<  simple-wal=(unit wallet-data)  bind:m  (get-simple-wallet:h lbls)
+            =/  post-url=tape  "{(spud prefix)}/simple"
+            ?~  simple-wal
+              ::  auto-create simple wallet with testnet3 + mainnet accounts
+              ;<  eny=@uvJ  bind:m  get-entropy:io
+              =/  seed-phrase=cord  (gen-seed:seed-phrases eny %256)
+              =/  [wal-t=wallet-data mxpub=@t ref-t=@t xprv-t=@t net-t=network:wt st-t=script-type og-t=parsed-origin:b329]
+                (make-dev-wallet:h 'My Wallet' [%t seed-phrase] %testnet3)
+              =/  [* * ref-m=@t xprv-m=@t net-m=network:wt st-m=script-type og-m=parsed-origin:b329]
+                (make-dev-wallet:h 'My Wallet' [%t seed-phrase] %main)
+              =/  wal=wallet-data  wal-t
+              ;<  sec=secrets  bind:m  load-secrets:h
+              ;<  ~  bind:m  (save-secrets:h sec(seeds (~(put by seeds.sec) xpub.wal seed.wal)))
+              ::  save labels
+              =/  new-lbls=labels:b329  (set-simple-wallet:h lbls mxpub)
+              =/  new-lbls=labels:b329
+                (~(put la:b329 new-lbls) [%xpub mxpub 'gwbtc:wallet:My Wallet' ~ ~ ~])
+              =/  new-lbls=labels:b329  (make-acct-labels:aio new-lbls ref-t 'Default' net-t og-t)
+              =/  new-lbls=labels:b329  (make-acct-labels:aio new-lbls ref-m 'Default' net-m og-m)
+              ;<  ~  bind:m  (save-labels:h new-lbls)
+              ;<  ~  bind:m
+                (send-html:h eyre-id (simple-page:simp ~ '' ~ ~ ~ *tx-map post-url %.n ~["testnet3" "main"] 2 ~ ~ ~))
+              (pure:m ~)
+            =/  wal=wallet-data  u.simple-wal
+            =/  wal-name=@t  (get-wallet-name:aio lbls xpub.wal)
+            =/  saved=?  (get-simple-saved:h lbls xpub.wal)
+            =/  fp=@ux  fingerprint:(from-extended:bip32 (trip xpub.wal))
+            =/  refs=(list @t)  (load-wallet-account-keys:h lbls fp)
+            =/  nets=(list tape)  (wallet-nets:h lbls refs)
+            =/  req-net=@t
+              (fall (get-key:kv:html-utils 'net' args) 'testnet3')
+            =/  acct-ref=(unit @t)
+              (find-account-for-net:h lbls refs req-net)
+            ?~  acct-ref
+              ;<  ~  bind:m
+                (send-html:h eyre-id (simple-page:simp `wal wal-name ~ ~ ~ *tx-map post-url saved nets 2 ~ ~ ~))
+              (pure:m ~)
+            =/  fee-rate=@ud  (get-simple-fee:h lbls u.acct-ref)
+            =/  network=network:wt  (get-acct-network:aio lbls u.acct-ref)
+            =/  stype=script-type  (get-acct-script-type:aio lbls u.acct-ref)
+            =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
+              (load-recv-chng:h lbls u.acct-ref)
+            =/  txs=tx-map  (build-acct-tx-map:h lbls u.acct-ref)
+            =/  last-offered=(unit @ud)
+              (get-last-offered:aio lbls u.acct-ref)
+            =/  last-change=(unit @ud)
+              (get-last-change:aio lbls u.acct-ref)
+            =/  recv-addrs=(list @t)  (turn recv |=([* ad=address-data] addr.ad))
+            =/  chng-addrs=(list @t)  (turn chng |=([* ad=address-data] addr.ad))
+            =/  tx-addrs=(list @t)
+              %-  zing
+              %+  turn  ~(val by txs)
+              |=  tx=transaction
+              ^-  (list @t)
+              %+  weld
+                (turn outputs.tx |=(o=tx-output address.o))
+              (murn inputs.tx |=(i=tx-input ?~(prevout.i ~ `address.u.prevout.i)))
+            =/  all-addrs=(list @t)
+              :(weld recv-addrs chng-addrs tx-addrs)
+            =/  ships=(map @t @t)
+              =|  acc=(map @t @t)
+              =/  addrs=(list @t)  all-addrs
+              |-  ^-  (map @t @t)
+              ?~  addrs  acc
+              =/  s=(unit @t)  (addr-to-ship:aio lbls i.addrs)
+              ?~  s  $(addrs t.addrs)
+              $(addrs t.addrs, acc (~(put by acc) i.addrs u.s))
+            =/  page=manx  (simple-page:simp `wal wal-name `(trip ;;(@t network)) recv chng txs post-url saved nets fee-rate last-offered last-change ships)
+            ;<  ~  bind:m  (send-html:h eyre-id page)
+            (pure:m ~)
           ::  POST /simple → simple wallet actions
           =/  args=key-value-list:kv:html-utils  (parse-body:kv:html-utils body.request.req)
           =/  action=@t  (fall (get-key:kv:html-utils 'action' args) '')
@@ -438,28 +523,6 @@
         ::  unknown route
         ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Not found')])
         (pure:m ~)
-          ::
-          ::  /proc/*: generic process handler — dispatches on type in state
-          ::
-          [[%proc ~] @]
-        ;<  prev-state=vase  bind:m  get-state:io
-        =/  prev=json  !<(json prev-state)
-        =/  proc-type=@t
-          (~(dug jo:json-utils prev) /type so:dejs:format '')
-        ?+    proc-type
-            ~&  >  [%wallet %proc %unknown-type proc-type]
-            (pure:m ~)
-            %'scan'
-          (handle-scan-proc:h prev)
-            %'refresh'
-          (handle-refresh-proc:h prev)
-            %'discover'
-          (handle-discover-proc:h prev)
-            %'send'
-          (on-send-proc:h prev)
-            %'paused'
-          stay:m
-        ==
       ==
     --
 ::  wallet helpers
@@ -1351,85 +1414,6 @@
     (spawn-refreshes all-addrs ra-lbls acct-ref reg)
   ;<  ~  bind:m  (save-registry reg)
   (pure:m ~)
-::  +serve-simple: GET /simple -- the simple wallet page. Makes the
-::  wallet on first sight, then renders it for the network asked for.
-::
-++  serve-simple
-  |=  [eyre-id=@ta args=key-value-list:kv:html-utils prefix=path]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ;<  lbls=labels:b329  bind:m  load-labels
-  ;<  simple-wal=(unit wallet-data)  bind:m  (get-simple-wallet lbls)
-  =/  post-url=tape  "{(spud prefix)}/simple"
-  ?~  simple-wal
-    ::  auto-create simple wallet with testnet3 + mainnet accounts
-    ;<  eny=@uvJ  bind:m  get-entropy:io
-    =/  seed-phrase=cord  (gen-seed:seed-phrases eny %256)
-    =/  [wal-t=wallet-data mxpub=@t ref-t=@t xprv-t=@t net-t=network:wt st-t=script-type og-t=parsed-origin:b329]
-      (make-dev-wallet 'My Wallet' [%t seed-phrase] %testnet3)
-    =/  [* * ref-m=@t xprv-m=@t net-m=network:wt st-m=script-type og-m=parsed-origin:b329]
-      (make-dev-wallet 'My Wallet' [%t seed-phrase] %main)
-    =/  wal=wallet-data  wal-t
-    ;<  sec=secrets  bind:m  load-secrets
-    ;<  ~  bind:m  (save-secrets sec(seeds (~(put by seeds.sec) xpub.wal seed.wal)))
-    ::  save labels
-    =/  new-lbls=labels:b329  (set-simple-wallet lbls mxpub)
-    =/  new-lbls=labels:b329
-      (~(put la:b329 new-lbls) [%xpub mxpub 'gwbtc:wallet:My Wallet' ~ ~ ~])
-    =/  new-lbls=labels:b329  (make-acct-labels:aio new-lbls ref-t 'Default' net-t og-t)
-    =/  new-lbls=labels:b329  (make-acct-labels:aio new-lbls ref-m 'Default' net-m og-m)
-    ;<  ~  bind:m  (save-labels new-lbls)
-    ;<  ~  bind:m
-      (send-html eyre-id (simple-page:simp ~ '' ~ ~ ~ *tx-map post-url %.n ~["testnet3" "main"] 2 ~ ~ ~))
-    (pure:m ~)
-  =/  wal=wallet-data  u.simple-wal
-  =/  wal-name=@t  (get-wallet-name:aio lbls xpub.wal)
-  =/  saved=?  (get-simple-saved lbls xpub.wal)
-  =/  fp=@ux  fingerprint:(from-extended:bip32 (trip xpub.wal))
-  =/  refs=(list @t)  (load-wallet-account-keys lbls fp)
-  =/  nets=(list tape)  (wallet-nets lbls refs)
-  =/  req-net=@t
-    (fall (get-key:kv:html-utils 'net' args) 'testnet3')
-  =/  acct-ref=(unit @t)
-    (find-account-for-net lbls refs req-net)
-  ?~  acct-ref
-    ;<  ~  bind:m
-      (send-html eyre-id (simple-page:simp `wal wal-name ~ ~ ~ *tx-map post-url saved nets 2 ~ ~ ~))
-    (pure:m ~)
-  =/  fee-rate=@ud  (get-simple-fee lbls u.acct-ref)
-  =/  network=network:wt  (get-acct-network:aio lbls u.acct-ref)
-  =/  stype=script-type  (get-acct-script-type:aio lbls u.acct-ref)
-  =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
-    (load-recv-chng lbls u.acct-ref)
-  =/  txs=tx-map  (build-acct-tx-map lbls u.acct-ref)
-  =/  last-offered=(unit @ud)
-    (get-last-offered:aio lbls u.acct-ref)
-  =/  last-change=(unit @ud)
-    (get-last-change:aio lbls u.acct-ref)
-  =/  recv-addrs=(list @t)  (turn recv |=([* ad=address-data] addr.ad))
-  =/  chng-addrs=(list @t)  (turn chng |=([* ad=address-data] addr.ad))
-  =/  tx-addrs=(list @t)
-    %-  zing
-    %+  turn  ~(val by txs)
-    |=  tx=transaction
-    ^-  (list @t)
-    %+  weld
-      (turn outputs.tx |=(o=tx-output address.o))
-    (murn inputs.tx |=(i=tx-input ?~(prevout.i ~ `address.u.prevout.i)))
-  =/  all-addrs=(list @t)
-    :(weld recv-addrs chng-addrs tx-addrs)
-  =/  ships=(map @t @t)
-    =|  acc=(map @t @t)
-    =/  addrs=(list @t)  all-addrs
-    |-  ^-  (map @t @t)
-    ?~  addrs  acc
-    =/  s=(unit @t)  (addr-to-ship:aio lbls i.addrs)
-    ?~  s  $(addrs t.addrs)
-    $(addrs t.addrs, acc (~(put by acc) i.addrs u.s))
-  =/  page=manx  (simple-page:simp `wal wal-name `(trip ;;(@t network)) recv chng txs post-url saved nets fee-rate last-offered last-change ships)
-  ;<  ~  bind:m  (send-html eyre-id page)
-  (pure:m ~)
-::
 ::  POST /simple handlers: one fiber per form action on the simple wallet
 ::  page. Each reads the form args it needs and sends its own response.
 ::
