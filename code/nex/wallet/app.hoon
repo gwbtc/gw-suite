@@ -98,16 +98,21 @@
       =/  m  (fiber:fiber:nexus ,~)
       ^-  process:fiber:nexus
       ?+    rail  stay:m
-          ::  /main.sig: receive pokes for wallet actions
+          ::  main.sig - the dispatcher
+          ::
+          ::    data: none. A sig holds no content; the pokes it takes
+          ::    are its only input
+          ::
+          ::    process: seeds the simple wallet once, then parses each
+          ::    poke into the action it asks for and the body to act on,
+          ::    runs that action's handler and waits for the next. The
+          ::    remote actions also take the poke sender; %account's
+          ::    subtype is handle-account-action's to switch on
           ::
           [~ %'main.sig']
         ;<  ~  bind:m  ensure-simple-wallet:h
         |-
         ;<  [=from:fiber:nexus =sage:tarball]  bind:m  take-poke-from:io
-        ::  parse the poke into the action it asks for and the body to act on,
-        ::  run that action's handler, then wait for the next. the remote
-        ::  actions also take the poke sender; %account's subtype is
-        ::  handle-account-action's to switch on.
         =/  [=action =json]  (parse-action:h sage)
         ;<  ~  bind:m
           ?-    -.action
@@ -129,117 +134,96 @@
               %account                  (handle-account-action:h json (~(dog jo:json-utils json) /account so:dejs:format))
           ==
         $
-        ::  /ui/http.sig: bind /groundwire/wallet/ and dispatch requests
-        ::
+          ::  ui/http.sig - the pages' http binding
+          ::
+          ::    data: none, as main.sig
+          ::
+          ::    process: binds the wallet's url once, then puts every
+          ::    request that arrives into its own grub under ui/requests
+          ::
           [[%ui ~] %'http.sig']
-        ;<  ~  bind:m  (bind-http-self:io ~ /groundwire/wallet)
+        ;<  ~  bind:m  (bind-http-self:io ~ prefix:h)
         http-dispatch:io
-        ::  /proc/*: generic process handler — dispatches on type in state
-        ::
+          ::  proc/<uuid> - one running wallet process
+          ::
+          ::    data: a %json grub whose `type` names what it is --
+          ::    %send, %scan, %refresh, %discover or %paused. Each
+          ::    handler reads the fields it needs from the rest
+          ::
+          ::    process: runs the type the file names. A grub with no
+          ::    type to run deletes itself, since nothing else ever will
+          ::
           [[%proc ~] @]
-        ;<  prev-state=vase  bind:m  get-state:io
-        =/  prev=json  !<(json prev-state)
+        ?.  ?=([~ %json] blot)  (pure:m ~)
+        ;<  prev=json  bind:m  (get-state-as:io ,json)
         =/  proc-type=@t  (~(dug jo:json-utils prev) /type so:dejs:format '')
-        ?+  proc-type
+        ?+    proc-type
           ~&  >>  [%wallet %proc %unknown-type proc-type]
-          (pure:m ~) :: (pure:m ~) deletes this grub
+          (pure:m ~)
           ::
-          %paused    stay:m
-          %send      (on-send-proc:h prev)
-          %scan      (handle-scan-proc:h prev)
-          %refresh   (handle-refresh-proc:h prev)
-          %discover  (handle-discover-proc:h prev)
+            %paused    stay:m
+            %send      (on-send-proc:h prev)
+            %scan      (handle-scan-proc:h prev)
+            %refresh   (handle-refresh-proc:h prev)
+            %discover  (handle-discover-proc:h prev)
         ==
-          ::  price.json: what a bitcoin is worth, kept current by its own
-          ::  fiber. Asked of the same provider the wallet reads the chain
-          ::  from, so the wallet speaks to exactly one stranger. Every
-          ::  five minutes, forever.
+          ::  price.json - what a bitcoin is worth, and when
           ::
-          ::  The grub writes itself, so what it holds and when it last
-          ::  changed are one observable: anyone watching it sees the
-          ::  refresh, and a failed fetch records why in place of a price.
+          ::    data: a %json grub -- {usd, at} after a good fetch,
+          ::    {why, at} after a bad one
+          ::
+          ::    process: asks @esplora every five minutes and overwrites
+          ::    itself with the answer. The wallet speaks to exactly one
+          ::    stranger, the same provider it reads the chain from.
+          ::
+          ::    The grub writes itself, so what it holds and when it last
+          ::    changed are one observable: anyone watching it sees the
+          ::    refresh, and a failed fetch records why in place of a
+          ::    price.
           ::
           [~ %'price.json']
+        ?>  ?=([~ %json] blot)
         |-
-        ::  the wallet no longer fetches: it asks @esplora, which is the
-        ::  only thing here that talks to the internet
-        ;<  where=(unit path)  bind:m
-          (alias:esp (walk:h [%& ~ %'grant.json']) 'esplora')
-        ::  a price, or whatever stood in the way of one. A step that
-        ::  failed names itself; a nexus that was reached and said no
-        ::  hands over what it said, which is the diagnosis already.
-        ;<  got=(each @ud json)  bind:m
-          =/  n  (fiber:fiber:nexus ,(each @ud json))
-          ?~  where  (pure:n |+s+'no-alias')
-          ;<  ans=(each (map @t json) @tas)  bind:n
-            (ask:esp u.where (price:question:esp ~))
-          ?:  ?=(%| -.ans)  (pure:n |+s+p.ans)
-          ?.  =(`[%b %.y] (~(get by p.ans) 'ok'))  (pure:n |+[%o p.ans])
-          =/  body=(unit json)  (~(get by p.ans) 'body')
-          ?~  body  (pure:n |+s+'no-body')
-          =/  usd=(unit @ud)
-            (mole |.((ni:dejs:format (~(got jo:json-utils u.body) /'USD'))))
-          (pure:n ?~(usd |+(pairs:enjs:format ~[['no-usd' u.body]]) &+u.usd))
-        ;<  now=@da  bind:m  get-time:io
-        ;<  ~  bind:m
-          %-  replace:io
-          ?:  ?=(%& -.got)
-            (pairs:enjs:format ~[['usd' (numb:enjs:format p.got)] ['at' s+(scot %da now)]])
-          ::  why there is no price, written where it can be read
-          %-  pairs:enjs:format
-          :~  ['at' s+(scot %da now)]
-              ['why' p.got]
-          ==
-        ;<  ~  bind:m  (sleep:io ~m5)
+        ;<  base=(unit path)     bind:m  esplora-base:h
+        ;<  got=(each @ud json)  bind:m  (ask-price:h base)
+        ;<  now=@da              bind:m  get-time:io
+        ;<  ~                    bind:m  (replace:io (price-json:h got now))
+        ;<  ~                    bind:m  (sleep:io ~m5)
         $
-          ::  /ui/requests/*: individual HTTP request handlers
+          ::  requests/<eyre-id> - one inbound http request
+          ::
+          ::    data: a %http-request grub -- who sent it, and the
+          ::    request eyre parsed
+          ::
+          ::    process: refuses anyone but us, finds this nexus's own
+          ::    root, reads the url into a route and serves that route
           ::
           [[%ui %requests ~] @]
+        ?>  ?=([~ %http-request] blot)
         :: extract relevent request data
         ::
         =/  eyre-id=@ta  name.rail
-        ;<  [src=@p req=inbound-request:eyre]  bind:m  (get-state-as:io ,[src=@p inbound-request:eyre])
-        ;<  our=@p  bind:m  get-our:io
+        ;<  [src=@p req=inbound-request:eyre]  bind:m
+          (get-state-as:io ,[src=@p inbound-request:eyre])
         ::  forbidden if not us
         ::
-        ?.  =(src our)
-          ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Forbidden')])
-          (pure:m ~)
-        ::  our own address from grant.json (here:sh), NOT a %here walk —
-        ::  the sandbox grants no peek /, so the walk would crash. ~ before
-        ::  approval: serve a pending notice instead of crashing.
+        ;<  our=@p  bind:m  get-our:io
+        ?.  =(src our)  (reply:h eyre-id 404 'Forbidden')
+        ::  get our own address from grant.json - here:sh
+        ::
         ;<  base=(unit @t)  bind:m  (here:sh rail)
-        ?~  base
-          ;<  ~  bind:m
-            (send-simple:http-res:io eyre-id [[503 ~] `(as-octs:mimes:html 'Wallet awaiting sandbox approval')])
-          (pure:m ~)
-        ::  here:sh IS the nexus root (what the old snip-snip of the fiber
-        ::  rail recovered) — use it directly.
-        =/  nexus-root=tape  (trip u.base)
+        ?~  base  (reply:h eyre-id 503 'Wallet awaiting sandbox approval')
+        =/  nexus-root=tape  (trip u.base)              ::  here:sh IS the root
         =/  [site=path args=quay:eyre]  (parse-url:http-utils url.request.req)
-        =/  prefix=path  /groundwire/wallet
-        =/  suffix=path  (skip (slag (lent prefix) site) |=(s=@ta =('' s)))
-        ::  /price serves what this ship last learned a bitcoin is worth.
-        ::  It only READS: a page load must never wait on someone else's
-        ::  server, so price.json keeps itself current and this serves
-        ::  whatever it last wrote.
+        =/  =route  (parse-route:h (suffix:h site))
+        :: switch on route
         ::
-        ::  /verify?txid= asks @spv, which holds no network road: the
-        ::  answer is a merkle branch folded against a header whose proof
-        ::  of work was tested here, not a provider's assurance. And
-        ::  "unverified" is not "false" -- a transaction older than @spv's
-        ::  checkpoint cannot be vouched for either way, and says so.
-        ::
-        ::  /qrcode.min.js is the vendored qr library, served from the desk
-        ::  so the signing page loads no third-party script.
-        ::
-        =/  =route  (parse-route:h suffix)
         ?-    -.route
             %wallet-list     (serve-wallet-list:h eyre-id nexus-root)
             %price           (serve-price:h eyre-id nexus-root)
             %verify          (serve-verify:h eyre-id nexus-root args)
             %qrcode          (serve-qrcode:h eyre-id)
-            %simple          (serve-simple:h eyre-id req prefix args)
+            %simple          (serve-simple:h eyre-id req prefix:h args)
             %wallet          (serve-wallet:h eyre-id req xpub.route)
             %account         (serve-account:h eyre-id nexus-root acct.route)
             %send            (serve-send:h eyre-id nexus-root acct.route)
@@ -248,7 +232,7 @@
             %addr-stream     (serve-addr-stream:h eyre-id req acct.route chain.route idx.route)
             %addr            (serve-addr:h eyre-id nexus-root acct.route chain.route idx.route)
             %tx              (serve-tx:h eyre-id nexus-root acct.route txid.route)
-            %unknown         (serve-not-found:h eyre-id)
+            %unknown         (reply:h eyre-id 404 'Not found')
         ==
       ==
     --
@@ -264,7 +248,6 @@
   ?~  sub  *bole:tarball
   =/  tools-bole=bole:tarball  (ball-to-bole:tarball u.sub)
   [`[`[/ %tools] ~ %.n ~] (malt ~[[%code `bole:tarball`[~ (malt ~[[%lib `bole:tarball`[~ (malt ~[[%tools tools-bole]])]]])]]])]
-::
 ::  +walk: a road from this fiber to a nexus-relative lane. The ups are
 ::  the depth of rail, so the road is right wherever the fiber runs.
 ::
@@ -272,6 +255,25 @@
   |=  =lane:tarball
   ^-  road:tarball
   [%| (lent path.rail) lane]
+::  +prefix: the url this app answers on.
+::
+++  prefix  `path`/groundwire/wallet
+::  +suffix: the url path under the prefix, empty segments dropped.
+::
+++  suffix
+  |=  site=path
+  ^-  path
+  %+  skip  (slag (lent prefix) site)
+  |=(s=@ta =('' s))
+::  +reply: a status and a line of text, for a request that gets no page.
+::
+++  reply
+  |=  [eyre-id=@ta code=@ud msg=@t]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ;<  ~  bind:m
+    (send-simple:http-res:io eyre-id [[code ~] `(as-octs:mimes:html msg)])
+  (pure:m ~)
 ::  +esplora-base: where @esplora lives, from this app's own grant
 ::  aliases. The wallet reaches the chain through exactly one road and
 ::  this is it; ~ means the shell has not granted it, and every caller
@@ -281,7 +283,33 @@
   =/  m  (fiber:fiber:nexus ,(unit path))
   ^-  form:m
   (alias:esp (walk [%& ~ %'grant.json']) 'esplora')
-
+::  +ask-price: what a bitcoin is worth, asked of @esplora, or why not.
+::  A step that failed names itself; a nexus that was reached and said
+::  no hands over what it said, which is the diagnosis already.
+::
+++  ask-price
+  |=  base=(unit path)
+  =/  m  (fiber:fiber:nexus ,(each @ud json))
+  ^-  form:m
+  ?~  base  (pure:m |+s+'no-alias')
+  ;<  ans=(each (map @t json) @tas)  bind:m
+    (ask:esp u.base (price:question:esp ~))
+  ?:  ?=(%| -.ans)  (pure:m |+s+p.ans)
+  ?.  =(`[%b %.y] (~(get by p.ans) 'ok'))  (pure:m |+[%o p.ans])
+  =/  body=(unit json)  (~(get by p.ans) 'body')
+  ?~  body  (pure:m |+s+'no-body')
+  =/  usd=(unit @ud)
+    (mole |.((ni:dejs:format (~(got jo:json-utils u.body) /'USD'))))
+  (pure:m ?~(usd |+(pairs:enjs:format ~[['no-usd' u.body]]) &+u.usd))
+::  +price-json: a price and when it was read, or why there is none.
+::
+++  price-json
+  |=  [got=(each @ud json) now=@da]
+  ^-  json
+  %-  pairs:enjs:format
+  ?:  ?=(%& -.got)
+    ~[['usd' (numb:enjs:format p.got)] ['at' s+(scot %da now)]]
+  ~[['at' s+(scot %da now)] ['why' p.got]]
 ::  +ask-body: the body of an @esplora answer, or ~ for anything else
 ::
 ++  ask-body
@@ -2849,6 +2877,10 @@
   ;<  ~  bind:m  (send-html eyre-id (wallet-page:sail nexus-root wals lbls sec))
   (pure:m ~)
 ::
+::  +serve-price: what this ship last learned a bitcoin is worth. Only
+::  reads: a page load must never wait on someone else's server, so
+::  price.json keeps itself current and this serves what it last wrote.
+::
 ++  serve-price
   |=  [eyre-id=@ta nexus-root=tape]
   =/  m  (fiber:fiber:nexus ,~)
@@ -2869,6 +2901,13 @@
     :-  [200 ~[['content-type' 'application/json']]]
     `(as-octs:mimes:html (en:json:html cached))
   (pure:m ~)
+::
+::  +serve-verify: is this transaction in a block this ship checked
+::  itself? Asks @spv, which holds no network road: the answer is a
+::  merkle branch folded against a header whose proof of work was
+::  tested here, not a provider's assurance. "unverified" is not
+::  "false" -- a transaction older than @spv's checkpoint cannot be
+::  vouched for either way, and says so.
 ::
 ++  serve-verify
   |=  [eyre-id=@ta nexus-root=tape args=quay:eyre]
@@ -2900,12 +2939,8 @@
     `(as-octs:mimes:html (en:json:html out))
   (pure:m ~)
 ::
-++  serve-not-found
-  |=  [eyre-id=@ta]
-  =/  m  (fiber:fiber:nexus ,~)
-  ^-  form:m
-  ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Not found')])
-  (pure:m ~)
+::  +serve-qrcode: the vendored qr library, served from the desk so the
+::  signing page loads no third-party script.
 ::
 ++  serve-qrcode
   |=  [eyre-id=@ta]
