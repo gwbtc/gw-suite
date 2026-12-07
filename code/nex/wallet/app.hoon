@@ -164,7 +164,7 @@
         ::  the wallet no longer fetches: it asks @esplora, which is the
         ::  only thing here that talks to the internet
         ;<  where=(unit path)  bind:m
-          (alias:esp (nex-road [%& ~ %'grant.json']) 'esplora')
+          (alias:esp (walk:h [%& ~ %'grant.json']) 'esplora')
         ::  a price, or whatever stood in the way of one. A step that
         ::  failed names itself; a nexus that was reached and said no
         ::  hands over what it said, which is the diagnosis already.
@@ -265,10 +265,13 @@
   =/  tools-bole=bole:tarball  (ball-to-bole:tarball u.sub)
   [`[`[/ %tools] ~ %.n ~] (malt ~[[%code `bole:tarball`[~ (malt ~[[%lib `bole:tarball`[~ (malt ~[[%tools tools-bole]])]]])]]])]
 ::
-++  nex-road
+::  +walk: a road from this fiber to a nexus-relative lane. The ups are
+::  the depth of rail, so the road is right wherever the fiber runs.
+::
+++  walk
   |=  =lane:tarball
   ^-  road:tarball
-  (nex-road:io rail lane)
+  [%| (lent path.rail) lane]
 ::  +esplora-base: where @esplora lives, from this app's own grant
 ::  aliases. The wallet reaches the chain through exactly one road and
 ::  this is it; ~ means the shell has not granted it, and every caller
@@ -277,7 +280,7 @@
 ++  esplora-base
   =/  m  (fiber:fiber:nexus ,(unit path))
   ^-  form:m
-  (alias:esp (nex-road [%& ~ %'grant.json']) 'esplora')
+  (alias:esp (walk [%& ~ %'grant.json']) 'esplora')
 
 ::  +ask-body: the body of an @esplora answer, or ~ for anything else
 ::
@@ -336,7 +339,7 @@
     (pure:m reg)
   ;<  eny=@uvJ  bind:m  get-entropy:io
   =/  uuid=@ta  (short-id eny)
-  =/  proc-road=road:tarball  (nex-road [%& /proc (cat 3 uuid '.json')])
+  =/  proc-road=road:tarball  (walk [%& /proc (cat 3 uuid '.json')])
   =/  proc-json=json
     %-  pairs:enjs:format
     :~  ['type' s+'refresh']
@@ -365,7 +368,7 @@
   ?.  (has-account:aio lbls acct-ref)  (pure:m ~)
   =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
   =/  progress=scan-progress:aio  (parse-scan-progress:aio prev)
-  =/  main-road=road:tarball  (nex-road [%& ~ %'main.sig'])
+  =/  main-road=road:tarball  (walk [%& ~ %'main.sig'])
   ;<  where=(unit path)  bind:m  esplora-base
   ?~  where  (pure:m ~)
   ::  scan recv chain (skip if already past it)
@@ -659,7 +662,7 @@
         ['idx' (numb:enjs:format 0)]
         ['gap' (numb:enjs:format 0)]
     ==
-  =/  scan-rd=road:tarball  (nex-road [%& /proc (cat 3 scan-uuid '.json')])
+  =/  scan-rd=road:tarball  (walk [%& /proc (cat 3 scan-uuid '.json')])
   ;<  ~  bind:m  (make:io scan-rd |+[[[/ %json] scan-json] ~])
   ::  register scan proc
   ;<  reg=proc-registry  bind:m  load-registry
@@ -1004,7 +1007,7 @@
     (pure:m ~)
   ;<  eny=@uvJ  bind:m  get-entropy:io
   =/  disc-uuid=@ta  (short-id eny)
-  =/  disc-rd=road:tarball  (nex-road [%& /proc (cat 3 disc-uuid '.json')])
+  =/  disc-rd=road:tarball  (walk [%& /proc (cat 3 disc-uuid '.json')])
   ;<  ~  bind:m  (make:io disc-rd |+[[[/ %json] disc-json] ~])
   =.  wallets.reg  (~(put by wallets.reg) wallet-xpub [discover=`disc-uuid])
   ;<  ~  bind:m  (save-registry reg)
@@ -1348,7 +1351,7 @@
     $(refresh-list t.refresh-list)
   ;<  eny=@uvJ  bind:m  get-entropy:io
   =/  uuid=@ta  (short-id eny)
-  =/  proc-road=road:tarball  (nex-road [%& /proc (cat 3 uuid '.json')])
+  =/  proc-road=road:tarball  (walk [%& /proc (cat 3 uuid '.json')])
   =/  proc-json=json
     %-  pairs:enjs:format
     :~  ['type' s+'refresh']
@@ -1392,7 +1395,7 @@
     (pure:m ~)
   ;<  eny=@uvJ  bind:m  get-entropy:io
   =/  uuid=@ta  (short-id eny)
-  =/  proc-road=road:tarball  (nex-road [%& /proc (cat 3 uuid '.json')])
+  =/  proc-road=road:tarball  (walk [%& /proc (cat 3 uuid '.json')])
   =/  proc-json=json
     %-  pairs:enjs:format
     :~  ['type' s+'refresh']
@@ -1652,7 +1655,7 @@
           ['chain' s+chain-tag]
           ['index' (numb:enjs:format next-idx)]
       ==
-    =/  proc-rd=road:tarball  (nex-road [%& /proc (cat 3 uuid '.json')])
+    =/  proc-rd=road:tarball  (walk [%& /proc (cat 3 uuid '.json')])
     ;<  ~  bind:m  (make:io proc-rd |+[[[/ %json] proc-json] ~])
     =.  refresh.acct-procs  (~(put by refresh.acct-procs) rkey uuid)
     =.  accounts.reg  (~(put by accounts.reg) acct-ref acct-procs)
@@ -1707,7 +1710,7 @@
           ['idx' (numb:enjs:format 0)]
           ['gap' (numb:enjs:format 0)]
       ==
-    =/  fs-rd=road:tarball  (nex-road [%& /proc (cat 3 uuid '.json')])
+    =/  fs-rd=road:tarball  (walk [%& /proc (cat 3 uuid '.json')])
     ;<  ~  bind:m  (make:io fs-rd |+[[[/ %json] proc-json] ~])
     =/  new-procs=account-procs  [`uuid refresh.acct-procs]
     =.  accounts.reg  (~(put by accounts.reg) acct-ref new-procs)
@@ -1718,7 +1721,7 @@
     =/  acct-procs=account-procs
       (fall (~(get by accounts.reg) acct-ref) *account-procs)
     ?~  scan.acct-procs  (pure:m ~)
-    =/  scan-road=road:tarball  (nex-road [%& /proc (cat 3 u.scan.acct-procs '.json')])
+    =/  scan-road=road:tarball  (walk [%& /proc (cat 3 u.scan.acct-procs '.json')])
     =/  pause-json=json
       (pairs:enjs:format ~[['action' s+'pause']])
     (poke:io scan-road [[/ %json] pause-json])
@@ -1728,7 +1731,7 @@
     =/  acct-procs=account-procs
       (fall (~(get by accounts.reg) acct-ref) *account-procs)
     ?~  scan.acct-procs  (pure:m ~)
-    =/  scan-road=road:tarball  (nex-road [%& /proc (cat 3 u.scan.acct-procs '.json')])
+    =/  scan-road=road:tarball  (walk [%& /proc (cat 3 u.scan.acct-procs '.json')])
     =/  resume-json=json
       (pairs:enjs:format ~[['action' s+'resume']])
     (poke:io scan-road [[/ %json] resume-json])
@@ -1739,7 +1742,7 @@
       (fall (~(get by accounts.reg) acct-ref) *account-procs)
     ?~  scan.acct-procs
       (pure:m ~)
-    =/  cs-rd=road:tarball  (nex-road [%& /proc (cat 3 u.scan.acct-procs '.json')])
+    =/  cs-rd=road:tarball  (walk [%& /proc (cat 3 u.scan.acct-procs '.json')])
     ;<  *  bind:m  (cull-soft:io cs-rd)
     =/  new-procs=account-procs  [~ refresh.acct-procs]
     =.  accounts.reg  (~(put by accounts.reg) acct-ref new-procs)
@@ -1768,7 +1771,7 @@
           ['chain' s+chain-tag]
           ['index' (numb:enjs:format idx)]
       ==
-    =/  proc-rd=road:tarball  (nex-road [%& /proc (cat 3 uuid '.json')])
+    =/  proc-rd=road:tarball  (walk [%& /proc (cat 3 uuid '.json')])
     ;<  make-err=(unit tang)  bind:m  (make-soft:io proc-rd |+[[[/ %json] proc-json] ~])
     ?^  make-err
       ~&  ["%account refresh make failed" acct-ref uuid u.make-err]
@@ -1792,7 +1795,7 @@
           ['fee-rate' (numb:enjs:format fee-rate)]
           ['change-address' s+change-addr]
       ==
-    =/  proc-rd=road:tarball  (nex-road [%& /proc (cat 3 uuid '.json')])
+    =/  proc-rd=road:tarball  (walk [%& /proc (cat 3 uuid '.json')])
     (make:io proc-rd |+[[[/ %json] proc-json] ~])
   ::
   ::  === Draft transaction actions ===
@@ -2249,7 +2252,7 @@
 ++  load-labels
   =/  m  (fiber:fiber:nexus ,labels:b329)
   ^-  form:m
-  =/  road=road:tarball  (nex-road [%& ~ %'labels.wallet_labels'])
+  =/  road=road:tarball  (walk [%& ~ %'labels.wallet_labels'])
   ;<  exists=?  bind:m  (peek-exists:io road)
   ?.  exists  (pure:m *labels:b329)
   ;<  =view:nexus  bind:m  (peek:io road ~)
@@ -2260,7 +2263,7 @@
   |=  =labels:b329
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
-  =/  road=road:tarball  (nex-road [%& ~ %'labels.wallet_labels'])
+  =/  road=road:tarball  (walk [%& ~ %'labels.wallet_labels'])
   (over:io road [[/wallet %labels] labels])
 ::  +verify-receive-addr: live-check addr against mempool, advance if used
 ::
@@ -2435,7 +2438,7 @@
 ++  load-registry
   =/  m  (fiber:fiber:nexus ,proc-registry)
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'registry.wallet_registry'])
+  =/  rd=road:tarball  (walk [%& ~ %'registry.wallet_registry'])
   ;<  exists=?  bind:m  (peek-exists:io rd)
   ?.  exists  (pure:m *proc-registry)
   ;<  =view:nexus  bind:m  (peek:io rd ~)
@@ -2446,7 +2449,7 @@
   |=  reg=proc-registry
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'registry.wallet_registry'])
+  =/  rd=road:tarball  (walk [%& ~ %'registry.wallet_registry'])
   (over:io rd [[/wallet %registry] reg])
 ::  +short-id: 8 hex chars from entropy, no dots
 ::
@@ -2525,7 +2528,7 @@
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
   ::  load labels from root level
-  =/  lbl-rd=road:tarball  (nex-road [%& ~ %'labels.wallet_labels'])
+  =/  lbl-rd=road:tarball  (walk [%& ~ %'labels.wallet_labels'])
   ;<  lbl-view=view:nexus  bind:m  (peek:io lbl-rd ~)
   =/  lbls=labels:b329
     ?.  ?=([%file *] lbl-view)  *labels:b329
@@ -2557,7 +2560,7 @@
 ++  load-secrets
   =/  m  (fiber:fiber:nexus ,secrets)
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'secrets.wallet_secrets'])
+  =/  rd=road:tarball  (walk [%& ~ %'secrets.wallet_secrets'])
   ;<  exists=?  bind:m  (peek-exists:io rd)
   ?.  exists  (pure:m *secrets)
   ;<  =view:nexus  bind:m  (peek:io rd ~)
@@ -2568,13 +2571,13 @@
   |=  sec=secrets
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'secrets.wallet_secrets'])
+  =/  rd=road:tarball  (walk [%& ~ %'secrets.wallet_secrets'])
   (over:io rd [[/wallet %secrets] sec])
 ::
 ++  load-ptsts
   =/  m  (fiber:fiber:nexus ,(map @t ptst:taproot))
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'ptsts.wallet_ptsts'])
+  =/  rd=road:tarball  (walk [%& ~ %'ptsts.wallet_ptsts'])
   ;<  exists=?  bind:m  (peek-exists:io rd)
   ?.  exists  (pure:m *(map @t ptst:taproot))
   ;<  =view:nexus  bind:m  (peek:io rd ~)
@@ -2585,7 +2588,7 @@
   |=  sts=(map @t ptst:taproot)
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'ptsts.wallet_ptsts'])
+  =/  rd=road:tarball  (walk [%& ~ %'ptsts.wallet_ptsts'])
   (over:io rd [[/wallet %ptsts] sts])
 ::
 ++  secrets-to-wallets
@@ -2605,7 +2608,7 @@
   ?~  scan.acct-procs
     (pure:m [%none ~])
   ::  peek the proc file for progress and paused state
-  =/  proc-rd=road:tarball  (nex-road [%& /proc (cat 3 u.scan.acct-procs '.json')])
+  =/  proc-rd=road:tarball  (walk [%& /proc (cat 3 u.scan.acct-procs '.json')])
   ;<  exists=?  bind:m  (peek-exists:io proc-rd)
   ?.  exists
     ::  proc file gone but registry stale — clean up
@@ -2634,7 +2637,7 @@
   |=  acct-ref=@t
   =/  m  (fiber:fiber:nexus ,(unit transaction:drft))
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'drafts.wallet_drafts'])
+  =/  rd=road:tarball  (walk [%& ~ %'drafts.wallet_drafts'])
   ;<  =view:nexus  bind:m  (peek:io rd ~)
   ?.  ?=([%file *] view)  (pure:m ~)
   =/  drafts=(map @t transaction:drft)
@@ -2646,7 +2649,7 @@
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
   ;<  ~  bind:m  (delete-sign acct-ref)
-  =/  rd=road:tarball  (nex-road [%& ~ %'drafts.wallet_drafts'])
+  =/  rd=road:tarball  (walk [%& ~ %'drafts.wallet_drafts'])
   ;<  =view:nexus  bind:m  (peek:io rd ~)
   ?.  ?=([%file *] view)  (pure:m ~)
   =/  drafts=(map @t transaction:drft)
@@ -2658,7 +2661,7 @@
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
   ;<  ~  bind:m  (delete-sign acct-ref)
-  =/  rd=road:tarball  (nex-road [%& ~ %'drafts.wallet_drafts'])
+  =/  rd=road:tarball  (walk [%& ~ %'drafts.wallet_drafts'])
   ;<  =view:nexus  bind:m  (peek:io rd ~)
   ?.  ?=([%file *] view)  (pure:m ~)
   =/  drafts=(map @t transaction:drft)
@@ -2670,7 +2673,7 @@
   |=  acct-ref=@t
   =/  m  (fiber:fiber:nexus ,(unit sign))
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'signs.wallet_signs'])
+  =/  rd=road:tarball  (walk [%& ~ %'signs.wallet_signs'])
   ;<  =view:nexus  bind:m  (peek:io rd ~)
   ?.  ?=([%file *] view)  (pure:m ~)
   =/  signs=(map @t sign)
@@ -2681,7 +2684,7 @@
   |=  [acct-ref=@t sig=sign]
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'signs.wallet_signs'])
+  =/  rd=road:tarball  (walk [%& ~ %'signs.wallet_signs'])
   ;<  =view:nexus  bind:m  (peek:io rd ~)
   ?.  ?=([%file *] view)  (pure:m ~)
   =/  signs=(map @t sign)
@@ -2692,7 +2695,7 @@
   |=  acct-ref=@t
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'signs.wallet_signs'])
+  =/  rd=road:tarball  (walk [%& ~ %'signs.wallet_signs'])
   ;<  =view:nexus  bind:m  (peek:io rd ~)
   ?.  ?=([%file *] view)  (pure:m ~)
   =/  signs=(map @t sign)
@@ -2705,7 +2708,7 @@
   |=  acct-ref=@t
   =/  m  (fiber:fiber:nexus ,(unit result))
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'results.wallet_results'])
+  =/  rd=road:tarball  (walk [%& ~ %'results.wallet_results'])
   ;<  =view:nexus  bind:m  (peek:io rd ~)
   ?.  ?=([%file *] view)  (pure:m ~)
   =/  results=(map @t result)
@@ -2721,7 +2724,7 @@
   =/  res=result  [act now error txid]
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
-  =/  rd=road:tarball  (nex-road [%& ~ %'results.wallet_results'])
+  =/  rd=road:tarball  (walk [%& ~ %'results.wallet_results'])
   ;<  =view:nexus  bind:m  (peek:io rd ~)
   ?.  ?=([%file *] view)  (pure:m ~)
   =/  results=(map @t result)
@@ -2799,7 +2802,7 @@
     (pure:m ~)
   ;<  ~  bind:m  (send-header:http-res:io eyre-id sse-header:http-utils)
   ::  watch stores
-  =/  lbl-road=road:tarball   (nex-road [%& ~ %'labels.wallet_labels'])
+  =/  lbl-road=road:tarball   (walk [%& ~ %'labels.wallet_labels'])
   ;<  *  bind:m  (keep:io /acct-stream lbl-road ~)
   ;<  now=@da  bind:m  get-time:io
   ;<  ~  bind:m  (send-wait:io (add now ~s30))
@@ -3015,7 +3018,7 @@
     =/  args=key-value-list:kv:html-utils  (parse-body:kv:html-utils body.request.req)
     =/  jon=json  (form-args-to-json args)
     =/  jon=json  [%o (~(put by ?>(?=(%o -.jon) p.jon)) 'wallet-key' s+wallet-xpub)]
-    =/  main-road=road:tarball  (nex-road [%& ~ %'main.sig'])
+    =/  main-road=road:tarball  (walk [%& ~ %'main.sig'])
     ;<  ~  bind:m  (poke:io main-road [[/ %json] jon])
     ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
     (pure:m ~)
@@ -3154,11 +3157,11 @@
     ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'SSE only')])
     (pure:m ~)
   ;<  ~  bind:m  (send-header:http-res:io eyre-id sse-header:http-utils)
-  =/  lbl-road=road:tarball    (nex-road [%& ~ %'labels.wallet_labels'])
-  =/  draft-road=road:tarball  (nex-road [%& ~ %'drafts.wallet_drafts'])
+  =/  lbl-road=road:tarball    (walk [%& ~ %'labels.wallet_labels'])
+  =/  draft-road=road:tarball  (walk [%& ~ %'drafts.wallet_drafts'])
   ;<  *  bind:m  (keep:io /send-stream lbl-road ~)
   ;<  *  bind:m  (keep:io /send-stream draft-road ~)
-  ;<  *  bind:m  (keep:io /send-stream (nex-road [%& ~ %'results.wallet_results']) ~)
+  ;<  *  bind:m  (keep:io /send-stream (walk [%& ~ %'results.wallet_results']) ~)
   ;<  now=@da  bind:m  get-time:io
   ;<  ~  bind:m  (send-wait:io (add now ~s30))
   |-
@@ -3254,7 +3257,7 @@
     (pure:m ~)
   ;<  ~  bind:m  (send-header:http-res:io eyre-id sse-header:http-utils)
   ::  watch labels
-  =/  lbl-road=road:tarball   (nex-road [%& ~ %'labels.wallet_labels'])
+  =/  lbl-road=road:tarball   (walk [%& ~ %'labels.wallet_labels'])
   ;<  *  bind:m  (keep:io /addr-stream lbl-road ~)
   ;<  now=@da  bind:m  get-time:io
   ;<  ~  bind:m  (send-wait:io (add now ~s30))
