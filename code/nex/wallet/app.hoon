@@ -217,33 +217,12 @@
           %+  skip  (slag (lent prefix) site)
           |=(s=@ta =('' s))
         ::  route: / → wallet list page
-        ?~  suffix
-          ;<  sec=secrets  bind:m  load-secrets:h
-          ;<  lbls=labels:b329  bind:m  load-labels:h
-          =/  wals=(list wallet-data)  (secrets-to-wallets:h sec)
-          ;<  ~  bind:m  (send-html:h eyre-id (wallet-page:sail nexus-root wals lbls sec))
-          (pure:m ~)
+        ?~  suffix  (serve-wallet-list:h eyre-id nexus-root)
         ::  route: /price → what this ship last learned a bitcoin is
         ::  worth. It only READS: a page load must never wait on someone
         ::  else's server, so the fetching is a loop of its own
         ::  (price.sig) and this serves whatever it last wrote.
-        ?:  ?=([%price ~] suffix)
-          ::  addressed through here:sh, the address the shell granted us,
-          ::  NOT a relative road: a request fiber is sandboxed, and from
-          ::  inside the sandbox a walk finds nothing (same reason the
-          ::  handler above takes nexus-root rather than walking).
-          =/  rd=road:tarball
-            [%& %& (stab (crip nexus-root)) %'price.json']
-          ;<  =view:nexus  bind:m  (peek:io rd ~)
-          =/  cached=json
-            ?.  ?=([%file *] view)  [%o ~]
-            =/  res=(each json tang)  (mule |.(!<(json (need-vase:tarball sang.view))))
-            ?.(?=(%& -.res) [%o ~] p.res)
-          ;<  ~  bind:m
-            %+  send-simple:http-res:io  eyre-id
-            :-  [200 ~[['content-type' 'application/json']]]
-            `(as-octs:mimes:html (en:json:html cached))
-          (pure:m ~)
+        ?:  ?=([%price ~] suffix)  (serve-price:h eyre-id nexus-root)
         ::  route: /verify?txid= → is this transaction in a block this
         ::  ship checked itself? Asks @spv, which holds no network road:
         ::  the answer is a merkle branch folded against a header whose
@@ -251,275 +230,42 @@
         ::
         ::  "unverified" is not "false". A transaction older than @spv's
         ::  checkpoint cannot be vouched for either way, and says so.
-        ?:  ?=([%verify ~] suffix)
-          =/  txid=@t  (fall (get-key:kv:html-utils 'txid' args) '')
-          ;<  out=json  bind:m
-            =/  n  (fiber:fiber:nexus ,json)
-            ?:  =('' txid)
-              (pure:n (pairs:enjs:format ~[['why' s+'no txid given']]))
-            ::  through here:sh, like every other read in a request
-            ::  fiber: a relative road to our own grant.json is not
-            ::  reachable from inside the sandbox
-            ;<  where=(unit path)  bind:n
-              %+  alias:esp
-                [%& %& (stab (crip nexus-root)) %'grant.json']
-              'spv'
-            ?~  where
-              (pure:n (pairs:enjs:format ~[['why' s+'no road to @spv']]))
-            ;<  ans=(each (map @t json) @tas)  bind:n
-              %+  ask:esp  u.where
-              (pairs:enjs:format ~[['op' s+'verify'] ['txid' s+txid]])
-            ?:  ?=(%| -.ans)
-              (pure:n (pairs:enjs:format ~[['why' s+(scot %tas p.ans)]]))
-            (pure:n [%o p.ans])
-          ;<  ~  bind:m
-            %+  send-simple:http-res:io  eyre-id
-            :-  [200 ~[['content-type' 'application/json']]]
-            `(as-octs:mimes:html (en:json:html out))
-          (pure:m ~)
+        ?:  ?=([%verify ~] suffix)  (serve-verify:h eyre-id nexus-root args)
         ::  route: /qrcode.min.js → the vendored qr library. Served from
         ::  the desk so the signing page loads no third-party script.
-        ?:  ?=([%'qrcode.min.js' ~] suffix)
-          ;<  ~  bind:m
-            %+  send-simple:http-res:io  eyre-id
-            [[200 ~[['content-type' 'text/javascript']]] `q.qr-js]
-          (pure:m ~)
+        ?:  ?=([%'qrcode.min.js' ~] suffix)  (serve-qrcode:h eyre-id)
         ::  route: /simple → simple wallet page
-        ?:  ?=([%simple ~] suffix)
-          ?:  ?=(%'GET' method.request.req)
-            ;<  lbls=labels:b329  bind:m  load-labels:h
-            ;<  simple-wal=(unit wallet-data)  bind:m  (get-simple-wallet:h lbls)
-            =/  post-url=tape  "{(spud prefix)}/simple"
-            ?~  simple-wal
-              ::  auto-create simple wallet with testnet3 + mainnet accounts
-              ;<  eny=@uvJ  bind:m  get-entropy:io
-              =/  seed-phrase=cord  (gen-seed:seed-phrases eny %256)
-              =/  [wal-t=wallet-data mxpub=@t ref-t=@t xprv-t=@t net-t=network:wt st-t=script-type og-t=parsed-origin:b329]
-                (make-dev-wallet:h 'My Wallet' [%t seed-phrase] %testnet3)
-              =/  [* * ref-m=@t xprv-m=@t net-m=network:wt st-m=script-type og-m=parsed-origin:b329]
-                (make-dev-wallet:h 'My Wallet' [%t seed-phrase] %main)
-              =/  wal=wallet-data  wal-t
-              ;<  sec=secrets  bind:m  load-secrets:h
-              ;<  ~  bind:m  (save-secrets:h sec(seeds (~(put by seeds.sec) xpub.wal seed.wal)))
-              ::  save labels
-              =/  new-lbls=labels:b329  (set-simple-wallet:h lbls mxpub)
-              =/  new-lbls=labels:b329
-                (~(put la:b329 new-lbls) [%xpub mxpub 'gwbtc:wallet:My Wallet' ~ ~ ~])
-              =/  new-lbls=labels:b329  (make-acct-labels:aio new-lbls ref-t 'Default' net-t og-t)
-              =/  new-lbls=labels:b329  (make-acct-labels:aio new-lbls ref-m 'Default' net-m og-m)
-              ;<  ~  bind:m  (save-labels:h new-lbls)
-              ;<  ~  bind:m
-                (send-html:h eyre-id (simple-page:simp ~ '' ~ ~ ~ *tx-map post-url %.n ~["testnet3" "main"] 2 ~ ~ ~))
-              (pure:m ~)
-            =/  wal=wallet-data  u.simple-wal
-            =/  wal-name=@t  (get-wallet-name:aio lbls xpub.wal)
-            =/  saved=?  (get-simple-saved:h lbls xpub.wal)
-            =/  fp=@ux  fingerprint:(from-extended:bip32 (trip xpub.wal))
-            =/  refs=(list @t)  (load-wallet-account-keys:h lbls fp)
-            =/  nets=(list tape)  (wallet-nets:h lbls refs)
-            =/  req-net=@t
-              (fall (get-key:kv:html-utils 'net' args) 'testnet3')
-            =/  acct-ref=(unit @t)
-              (find-account-for-net:h lbls refs req-net)
-            ?~  acct-ref
-              ;<  ~  bind:m
-                (send-html:h eyre-id (simple-page:simp `wal wal-name ~ ~ ~ *tx-map post-url saved nets 2 ~ ~ ~))
-              (pure:m ~)
-            =/  fee-rate=@ud  (get-simple-fee:h lbls u.acct-ref)
-            =/  network=network:wt  (get-acct-network:aio lbls u.acct-ref)
-            =/  stype=script-type  (get-acct-script-type:aio lbls u.acct-ref)
-            =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
-              (load-recv-chng:h lbls u.acct-ref)
-            =/  txs=tx-map  (build-acct-tx-map:h lbls u.acct-ref)
-            =/  last-offered=(unit @ud)
-              (get-last-offered:aio lbls u.acct-ref)
-            =/  last-change=(unit @ud)
-              (get-last-change:aio lbls u.acct-ref)
-            =/  recv-addrs=(list @t)  (turn recv |=([* ad=address-data] addr.ad))
-            =/  chng-addrs=(list @t)  (turn chng |=([* ad=address-data] addr.ad))
-            =/  tx-addrs=(list @t)
-              %-  zing
-              %+  turn  ~(val by txs)
-              |=  tx=transaction
-              ^-  (list @t)
-              %+  weld
-                (turn outputs.tx |=(o=tx-output address.o))
-              (murn inputs.tx |=(i=tx-input ?~(prevout.i ~ `address.u.prevout.i)))
-            =/  all-addrs=(list @t)
-              :(weld recv-addrs chng-addrs tx-addrs)
-            =/  ships=(map @t @t)
-              =|  acc=(map @t @t)
-              =/  addrs=(list @t)  all-addrs
-              |-  ^-  (map @t @t)
-              ?~  addrs  acc
-              =/  s=(unit @t)  (addr-to-ship:aio lbls i.addrs)
-              ?~  s  $(addrs t.addrs)
-              $(addrs t.addrs, acc (~(put by acc) i.addrs u.s))
-            =/  page=manx  (simple-page:simp `wal wal-name `(trip ;;(@t network)) recv chng txs post-url saved nets fee-rate last-offered last-change ships)
-            ;<  ~  bind:m  (send-html:h eyre-id page)
-            (pure:m ~)
-          ::  POST /simple → simple wallet actions
-          =/  args=key-value-list:kv:html-utils  (parse-body:kv:html-utils body.request.req)
-          =/  action=@t  (fall (get-key:kv:html-utils 'action' args) '')
-          ?+    action
-              ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Unknown action')])
-              (pure:m ~)
-              %'get-receive-address'  (get-receive-address:h eyre-id args)
-              %'toggle-saved'         (toggle-saved:h eyre-id args)
-              %'refresh-wallet'       (refresh-wallet:h eyre-id args)
-              %'refresh-address'      (refresh-address:h eyre-id args)
-              %'send-bitcoin'         (send-bitcoin:h eyre-id args)
-              %'rename-wallet'        (rename-wallet:h eyre-id args)
-              %'request-address'      (request-address:h eyre-id args)
-              %'offer-status'         (offer-status:h eyre-id args)
-              %'set-fee-rate'         (set-fee-rate:h eyre-id args)
-          ==
+        ?:  ?=([%simple ~] suffix)  (serve-simple:h eyre-id req prefix args)
         ::  route: /w/<wallet-key>/ → wallet detail page
         ?:  ?&  ?=([%w @ *] suffix)
                 =(~ t.t.suffix)
             ==
-          =/  wallet-xpub=@t  i.t.suffix
-          ::  POST → forward as poke to main.sig with wallet-key
-          ?:  ?=(%'POST' method.request.req)
-            =/  args=key-value-list:kv:html-utils  (parse-body:kv:html-utils body.request.req)
-            =/  jon=json  (form-args-to-json:h args)
-            =/  jon=json  [%o (~(put by ?>(?=(%o -.jon) p.jon)) 'wallet-key' s+wallet-xpub)]
-            =/  main-road=road:tarball  (nex-road:h [%& ~ %'main.sig'])
-            ;<  ~  bind:m  (poke:io main-road [[/ %json] jon])
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
-            (pure:m ~)
-          ::  GET → render wallet detail page
-          ;<  sec=secrets  bind:m  load-secrets:h
-          =/  sd=(unit seed)  (~(get by seeds.sec) wallet-xpub)
-          ?~  sd
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Wallet not found')])
-            (pure:m ~)
-          =/  wal=wallet-data  [u.sd wallet-xpub]
-          ;<  lbls=labels:b329  bind:m  load-labels:h
-          =/  wal-name=@t  (get-wallet-name:aio lbls wallet-xpub)
-          =/  fp=@ux  fingerprint:(from-extended:bip32 (trip wallet-xpub))
-          =/  refs=(list @t)  (load-wallet-account-keys:h lbls fp)
-          ;<  ~  bind:m  (send-html:h eyre-id (detail-page:det-ui wal wal-name lbls refs))
-          (pure:m ~)
+          (serve-wallet:h eyre-id req i.t.suffix)
         ::  route: /a/<account-key>/ → account page
         ?:  ?&  ?=([%a @ *] suffix)
                 =(~ t.t.suffix)
             ==
-          =/  acct-key=@ta  (cat 3 i.t.suffix '.wallet_account')
-          =/  acct-ref=@t  (acct-ref-from-key:h acct-key)
-          ;<  lbls=labels:b329  bind:m  load-labels:h
-          ?.  (has-account:aio lbls acct-ref)
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Account not found')])
-            (pure:m ~)
-          =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
-          =/  stype=script-type  (get-acct-script-type:aio lbls acct-ref)
-          =/  og=(unit parsed-origin:b329)  (get-acct-origin:aio lbls acct-ref)
-          =/  wallet-xpub=@t
-            ?~  og  ''
-            =/  fp=@ux  fingerprint.u.og
-            (fall (fp-to-xpub:aio lbls fp) '')
-          =/  acct-name=@t  (get-acct-name:aio lbls acct-ref)
-          =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
-            (load-recv-chng:h lbls acct-ref)
-          ;<  now=@da  bind:m  get-time:io
-          ;<  [scan=?(%active %paused %none) progress=(unit scan-progress:acct-ui)]  bind:m
-            (load-scan-state:h acct-ref)
-          =/  wal-name=@t  ?:(=('' wallet-xpub) '' (get-wallet-name:aio lbls wallet-xpub))
-          ;<  sec=secrets  bind:m  load-secrets:h
-          =/  can-sign=?  ?|(?=(^ og) (~(has by xprvs.sec) acct-ref))
-          ;<  ~  bind:m  (send-html:h eyre-id (detail-page:acct-ui nexus-root acct-name (trip acct-ref) wallet-xpub network stype recv chng now scan progress ~ wal-name can-sign))
-          (pure:m ~)
+          (serve-account:h eyre-id nexus-root i.t.suffix)
         ::  route: /a/<account-key>/send → send page
         ?:  ?=([%a @ %send ~] suffix)
-          =/  acct-key=@ta  (cat 3 i.t.suffix '.wallet_account')
-          =/  acct-ref=@t  (acct-ref-from-key:h acct-key)
-          ;<  lbls=labels:b329  bind:m  load-labels:h
-          ?.  (has-account:aio lbls acct-ref)
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Account not found')])
-            (pure:m ~)
-          =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
-          =/  stype=script-type  (get-acct-script-type:aio lbls acct-ref)
-          =/  og=(unit parsed-origin:b329)  (get-acct-origin:aio lbls acct-ref)
-          =/  wallet-xpub=@t
-            ?~  og  ''
-            (fall (fp-to-xpub:aio lbls fingerprint.u.og) '')
-          =/  acct-name=@t  (get-acct-name:aio lbls acct-ref)
-          =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
-            (load-recv-chng:h lbls acct-ref)
-          ;<  now=@da  bind:m  get-time:io
-          ;<  dr=(unit transaction:drft)  bind:m  (load-draft:h acct-ref)
-          =/  wal-name=@t  ?:(=('' wallet-xpub) '' (get-wallet-name:aio lbls wallet-xpub))
-          ;<  ~  bind:m  (send-html:h eyre-id (send-page:acct-ui nexus-root acct-name (trip acct-ref) network stype recv chng dr now wal-name))
-          (pure:m ~)
+          (serve-send:h eyre-id nexus-root i.t.suffix)
         ::  route: /a/<account-key>/send/stream → SSE for send page
         ?:  ?=([%a @ %send %stream ~] suffix)
-          =/  acct-key=@ta  (cat 3 i.t.suffix '.wallet_account')
-          (handle-send-stream:h eyre-id req acct-key)
+          (serve-send-stream:h eyre-id req i.t.suffix)
         ::  route: /a/<account-key>/stream → SSE for live updates
         ?:  ?=([%a @ %stream ~] suffix)
-          =/  acct-key=@ta  (cat 3 i.t.suffix '.wallet_account')
-          (handle-account-stream:h eyre-id req acct-key)
+          (serve-account-stream:h eyre-id req i.t.suffix)
         ::  route: /a/<account-key>/addr/<chain>/<idx>/stream → SSE for address
         ?:  ?=([%a @ %addr @ @ %stream ~] suffix)
-          =/  acct-key=@ta  (cat 3 i.t.suffix '.wallet_account')
-          =/  chain=@ta  i.t.t.t.suffix
-          =/  idx-ta=@ta  i.t.t.t.t.suffix
-          =/  chain-tag=?(%recv %chng)  ?:(?=(%recv chain) %recv %chng)
-          =/  idx=@ud  (fall (slaw %ud idx-ta) 0)
-          (handle-addr-stream:h eyre-id req acct-key chain-tag idx i.t.suffix)
+          %-  serve-addr-stream:h
+          [eyre-id req i.t.suffix i.t.t.t.suffix i.t.t.t.t.suffix]
         ::  route: /a/<account-key>/addr/<chain>/<idx> → address detail
         ?:  ?=([%a @ %addr @ @ ~] suffix)
-          =/  acct-key=@ta  (cat 3 i.t.suffix '.wallet_account')
-          =/  chain=@ta  i.t.t.t.suffix
-          =/  idx-ta=@ta  i.t.t.t.t.suffix
-          =/  acct-ref=@t  (acct-ref-from-key:h acct-key)
-          ;<  lbls=labels:b329  bind:m  load-labels:h
-          ?.  (has-account:aio lbls acct-ref)
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Account not found')])
-            (pure:m ~)
-          =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
-          =/  chain-tag=?(%recv %chng)  ?:(?=(%recv chain) %recv %chng)
-          =/  idx=@ud  (fall (slaw %ud idx-ta) 0)
-          =/  chain-list=(list [@ud address-data])
-            ?:  ?=(%recv chain-tag)
-              recv:(load-recv-chng:h lbls acct-ref)
-            chng:(load-recv-chng:h lbls acct-ref)
-          =/  dat=(unit address-data)
-            |-
-            ?~  chain-list  ~
-            ?:  =(idx -.i.chain-list)  `+.i.chain-list
-            $(chain-list t.chain-list)
-          ?~  dat
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Address not found')])
-            (pure:m ~)
-          =/  akh=tape  (trip i.t.suffix)
-          =/  txs=tx-map  (build-acct-tx-map:h lbls acct-ref)
-          ;<  ~  bind:m  (send-html:h eyre-id (addr-detail-page:sail nexus-root idx u.dat chain-tag network akh txs))
-          (pure:m ~)
+          %-  serve-addr:h
+          [eyre-id nexus-root i.t.suffix i.t.t.t.suffix i.t.t.t.t.suffix]
         ::  route: /a/<account-key>/tx/<txid> → transaction detail
         ?:  ?=([%a @ %tx @ ~] suffix)
-          =/  acct-key=@ta  (cat 3 i.t.suffix '.wallet_account')
-          =/  txid=@ta  i.t.t.t.suffix
-          =/  acct-ref=@t  (acct-ref-from-key:h acct-key)
-          ;<  lbls=labels:b329  bind:m  load-labels:h
-          ?.  (has-account:aio lbls acct-ref)
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Account not found')])
-            (pure:m ~)
-          =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
-          =/  txs=tx-map  (build-acct-tx-map:h lbls acct-ref)
-          =/  tx=(unit transaction)  (~(get by txs) txid)
-          ?~  tx
-            ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Transaction not found')])
-            (pure:m ~)
-          =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
-            (load-recv-chng:h lbls acct-ref)
-          =/  hit=(unit [idx=@ud chain=?(%recv %chng) address-data])
-            (find-tx-addr:h u.tx recv chng)
-          =/  akh=tape  (trip i.t.suffix)
-          =/  [hit-idx=@ud hit-chain=?(%recv %chng) dat=address-data]
-            (fall hit [0 %recv *address-data])
-          ;<  ~  bind:m  (send-html:h eyre-id (tx-detail-page:sail nexus-root u.tx hit-idx hit-chain dat network akh txs))
-          (pure:m ~)
+          (serve-tx:h eyre-id nexus-root i.t.suffix i.t.t.t.suffix)
         ::  unknown route
         ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Not found')])
         (pure:m ~)
@@ -3018,12 +2764,13 @@
   ;<  ~  bind:m  (send-sse-prepend eyre-id list-id row-id row)
   ;<  ~  bind:m  (send-sse-update eyre-id list-id row-id row)
   $(entries t.entries)
-::  +handle-account-stream: SSE stream for account detail page
+::  +serve-account-stream: SSE stream for account detail page
 ::
-++  handle-account-stream
-  |=  [eyre-id=@ta req=inbound-request:eyre acct-key=@ta]
+++  serve-account-stream
+  |=  [eyre-id=@ta req=inbound-request:eyre acct-head=@ta]
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
+  =/  acct-key=@ta  (cat 3 acct-head '.wallet_account')
   ?.  (is-sse-request:http-utils req)
     ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'SSE only')])
     (pure:m ~)
@@ -3062,12 +2809,317 @@
     ;<  ~  bind:m  (send-addr-rows eyre-id s-ref s-net %chng chng now)
     $
   ==
-::  +handle-send-stream: SSE stream for send page
+::  request serve fibers: one per route of /groundwire/wallet. The
+::  on-file reads the url into a route and hands it to the arm that
+::  renders it; each sends its own response.
 ::
-++  handle-send-stream
-  |=  [eyre-id=@ta req=inbound-request:eyre acct-key=@ta]
+++  serve-wallet-list
+  |=  [eyre-id=@ta nexus-root=tape]
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
+  ;<  sec=secrets  bind:m  load-secrets
+  ;<  lbls=labels:b329  bind:m  load-labels
+  =/  wals=(list wallet-data)  (secrets-to-wallets sec)
+  ;<  ~  bind:m  (send-html eyre-id (wallet-page:sail nexus-root wals lbls sec))
+  (pure:m ~)
+::
+++  serve-price
+  |=  [eyre-id=@ta nexus-root=tape]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ::  addressed through nexus-root, the address the shell granted us,
+  ::  NOT a relative road: a request fiber is sandboxed, and from
+  ::  inside the sandbox a walk finds nothing. Every serve fiber that
+  ::  reads the namespace takes nexus-root for the same reason.
+  =/  rd=road:tarball
+    [%& %& (stab (crip nexus-root)) %'price.json']
+  ;<  =view:nexus  bind:m  (peek:io rd ~)
+  =/  cached=json
+    ?.  ?=([%file *] view)  [%o ~]
+    =/  res=(each json tang)  (mule |.(!<(json (need-vase:tarball sang.view))))
+    ?.(?=(%& -.res) [%o ~] p.res)
+  ;<  ~  bind:m
+    %+  send-simple:http-res:io  eyre-id
+    :-  [200 ~[['content-type' 'application/json']]]
+    `(as-octs:mimes:html (en:json:html cached))
+  (pure:m ~)
+::
+++  serve-verify
+  |=  [eyre-id=@ta nexus-root=tape args=quay:eyre]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  txid=@t  (fall (get-key:kv:html-utils 'txid' args) '')
+  ;<  out=json  bind:m
+    =/  n  (fiber:fiber:nexus ,json)
+    ?:  =('' txid)
+      (pure:n (pairs:enjs:format ~[['why' s+'no txid given']]))
+    ::  through here:sh, like every other read in a request
+    ::  fiber: a relative road to our own grant.json is not
+    ::  reachable from inside the sandbox
+    ;<  where=(unit path)  bind:n
+      %+  alias:esp
+        [%& %& (stab (crip nexus-root)) %'grant.json']
+      'spv'
+    ?~  where
+      (pure:n (pairs:enjs:format ~[['why' s+'no road to @spv']]))
+    ;<  ans=(each (map @t json) @tas)  bind:n
+      %+  ask:esp  u.where
+      (pairs:enjs:format ~[['op' s+'verify'] ['txid' s+txid]])
+    ?:  ?=(%| -.ans)
+      (pure:n (pairs:enjs:format ~[['why' s+(scot %tas p.ans)]]))
+    (pure:n [%o p.ans])
+  ;<  ~  bind:m
+    %+  send-simple:http-res:io  eyre-id
+    :-  [200 ~[['content-type' 'application/json']]]
+    `(as-octs:mimes:html (en:json:html out))
+  (pure:m ~)
+::
+++  serve-qrcode
+  |=  [eyre-id=@ta]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ;<  ~  bind:m
+    %+  send-simple:http-res:io  eyre-id
+    [[200 ~[['content-type' 'text/javascript']]] `q.qr-js]
+  (pure:m ~)
+::
+++  serve-simple
+  |=  [eyre-id=@ta req=inbound-request:eyre prefix=path args=quay:eyre]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ?:  ?=(%'GET' method.request.req)
+    ;<  lbls=labels:b329  bind:m  load-labels
+    ;<  simple-wal=(unit wallet-data)  bind:m  (get-simple-wallet lbls)
+    =/  post-url=tape  "{(spud prefix)}/simple"
+    ?~  simple-wal
+      ::  auto-create simple wallet with testnet3 + mainnet accounts
+      ;<  eny=@uvJ  bind:m  get-entropy:io
+      =/  seed-phrase=cord  (gen-seed:seed-phrases eny %256)
+      =/  [wal-t=wallet-data mxpub=@t ref-t=@t xprv-t=@t net-t=network:wt st-t=script-type og-t=parsed-origin:b329]
+        (make-dev-wallet 'My Wallet' [%t seed-phrase] %testnet3)
+      =/  [* * ref-m=@t xprv-m=@t net-m=network:wt st-m=script-type og-m=parsed-origin:b329]
+        (make-dev-wallet 'My Wallet' [%t seed-phrase] %main)
+      =/  wal=wallet-data  wal-t
+      ;<  sec=secrets  bind:m  load-secrets
+      ;<  ~  bind:m  (save-secrets sec(seeds (~(put by seeds.sec) xpub.wal seed.wal)))
+      ::  save labels
+      =/  new-lbls=labels:b329  (set-simple-wallet lbls mxpub)
+      =/  new-lbls=labels:b329
+        (~(put la:b329 new-lbls) [%xpub mxpub 'gwbtc:wallet:My Wallet' ~ ~ ~])
+      =/  new-lbls=labels:b329  (make-acct-labels:aio new-lbls ref-t 'Default' net-t og-t)
+      =/  new-lbls=labels:b329  (make-acct-labels:aio new-lbls ref-m 'Default' net-m og-m)
+      ;<  ~  bind:m  (save-labels new-lbls)
+      ;<  ~  bind:m
+        (send-html eyre-id (simple-page:simp ~ '' ~ ~ ~ *tx-map post-url %.n ~["testnet3" "main"] 2 ~ ~ ~))
+      (pure:m ~)
+    =/  wal=wallet-data  u.simple-wal
+    =/  wal-name=@t  (get-wallet-name:aio lbls xpub.wal)
+    =/  saved=?  (get-simple-saved lbls xpub.wal)
+    =/  fp=@ux  fingerprint:(from-extended:bip32 (trip xpub.wal))
+    =/  refs=(list @t)  (load-wallet-account-keys lbls fp)
+    =/  nets=(list tape)  (wallet-nets lbls refs)
+    =/  req-net=@t
+      (fall (get-key:kv:html-utils 'net' args) 'testnet3')
+    =/  acct-ref=(unit @t)
+      (find-account-for-net lbls refs req-net)
+    ?~  acct-ref
+      ;<  ~  bind:m
+        (send-html eyre-id (simple-page:simp `wal wal-name ~ ~ ~ *tx-map post-url saved nets 2 ~ ~ ~))
+      (pure:m ~)
+    =/  fee-rate=@ud  (get-simple-fee lbls u.acct-ref)
+    =/  network=network:wt  (get-acct-network:aio lbls u.acct-ref)
+    =/  stype=script-type  (get-acct-script-type:aio lbls u.acct-ref)
+    =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
+      (load-recv-chng lbls u.acct-ref)
+    =/  txs=tx-map  (build-acct-tx-map lbls u.acct-ref)
+    =/  last-offered=(unit @ud)
+      (get-last-offered:aio lbls u.acct-ref)
+    =/  last-change=(unit @ud)
+      (get-last-change:aio lbls u.acct-ref)
+    =/  recv-addrs=(list @t)  (turn recv |=([* ad=address-data] addr.ad))
+    =/  chng-addrs=(list @t)  (turn chng |=([* ad=address-data] addr.ad))
+    =/  tx-addrs=(list @t)
+      %-  zing
+      %+  turn  ~(val by txs)
+      |=  tx=transaction
+      ^-  (list @t)
+      %+  weld
+        (turn outputs.tx |=(o=tx-output address.o))
+      (murn inputs.tx |=(i=tx-input ?~(prevout.i ~ `address.u.prevout.i)))
+    =/  all-addrs=(list @t)
+      :(weld recv-addrs chng-addrs tx-addrs)
+    =/  ships=(map @t @t)
+      =|  acc=(map @t @t)
+      =/  addrs=(list @t)  all-addrs
+      |-  ^-  (map @t @t)
+      ?~  addrs  acc
+      =/  s=(unit @t)  (addr-to-ship:aio lbls i.addrs)
+      ?~  s  $(addrs t.addrs)
+      $(addrs t.addrs, acc (~(put by acc) i.addrs u.s))
+    =/  page=manx  (simple-page:simp `wal wal-name `(trip ;;(@t network)) recv chng txs post-url saved nets fee-rate last-offered last-change ships)
+    ;<  ~  bind:m  (send-html eyre-id page)
+    (pure:m ~)
+  ::  POST /simple → simple wallet actions
+  =/  args=key-value-list:kv:html-utils  (parse-body:kv:html-utils body.request.req)
+  =/  action=@t  (fall (get-key:kv:html-utils 'action' args) '')
+  ?+    action
+      ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'Unknown action')])
+      (pure:m ~)
+      %'get-receive-address'  (get-receive-address eyre-id args)
+      %'toggle-saved'         (toggle-saved eyre-id args)
+      %'refresh-wallet'       (refresh-wallet eyre-id args)
+      %'refresh-address'      (refresh-address eyre-id args)
+      %'send-bitcoin'         (send-bitcoin eyre-id args)
+      %'rename-wallet'        (rename-wallet eyre-id args)
+      %'request-address'      (request-address eyre-id args)
+      %'offer-status'         (offer-status eyre-id args)
+      %'set-fee-rate'         (set-fee-rate eyre-id args)
+  ==
+::
+++  serve-wallet
+  |=  [eyre-id=@ta req=inbound-request:eyre wallet-xpub=@t]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ::  POST → forward as poke to main.sig with wallet-key
+  ?:  ?=(%'POST' method.request.req)
+    =/  args=key-value-list:kv:html-utils  (parse-body:kv:html-utils body.request.req)
+    =/  jon=json  (form-args-to-json args)
+    =/  jon=json  [%o (~(put by ?>(?=(%o -.jon) p.jon)) 'wallet-key' s+wallet-xpub)]
+    =/  main-road=road:tarball  (nex-road [%& ~ %'main.sig'])
+    ;<  ~  bind:m  (poke:io main-road [[/ %json] jon])
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[200 ~] `(as-octs:mimes:html 'ok')])
+    (pure:m ~)
+  ::  GET → render wallet detail page
+  ;<  sec=secrets  bind:m  load-secrets
+  =/  sd=(unit seed)  (~(get by seeds.sec) wallet-xpub)
+  ?~  sd
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Wallet not found')])
+    (pure:m ~)
+  =/  wal=wallet-data  [u.sd wallet-xpub]
+  ;<  lbls=labels:b329  bind:m  load-labels
+  =/  wal-name=@t  (get-wallet-name:aio lbls wallet-xpub)
+  =/  fp=@ux  fingerprint:(from-extended:bip32 (trip wallet-xpub))
+  =/  refs=(list @t)  (load-wallet-account-keys lbls fp)
+  ;<  ~  bind:m  (send-html eyre-id (detail-page:det-ui wal wal-name lbls refs))
+  (pure:m ~)
+::
+++  serve-account
+  |=  [eyre-id=@ta nexus-root=tape acct-head=@ta]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  acct-key=@ta  (cat 3 acct-head '.wallet_account')
+  =/  acct-ref=@t  (acct-ref-from-key acct-key)
+  ;<  lbls=labels:b329  bind:m  load-labels
+  ?.  (has-account:aio lbls acct-ref)
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Account not found')])
+    (pure:m ~)
+  =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
+  =/  stype=script-type  (get-acct-script-type:aio lbls acct-ref)
+  =/  og=(unit parsed-origin:b329)  (get-acct-origin:aio lbls acct-ref)
+  =/  wallet-xpub=@t
+    ?~  og  ''
+    =/  fp=@ux  fingerprint.u.og
+    (fall (fp-to-xpub:aio lbls fp) '')
+  =/  acct-name=@t  (get-acct-name:aio lbls acct-ref)
+  =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
+    (load-recv-chng lbls acct-ref)
+  ;<  now=@da  bind:m  get-time:io
+  ;<  [scan=?(%active %paused %none) progress=(unit scan-progress:acct-ui)]  bind:m
+    (load-scan-state acct-ref)
+  =/  wal-name=@t  ?:(=('' wallet-xpub) '' (get-wallet-name:aio lbls wallet-xpub))
+  ;<  sec=secrets  bind:m  load-secrets
+  =/  can-sign=?  ?|(?=(^ og) (~(has by xprvs.sec) acct-ref))
+  ;<  ~  bind:m  (send-html eyre-id (detail-page:acct-ui nexus-root acct-name (trip acct-ref) wallet-xpub network stype recv chng now scan progress ~ wal-name can-sign))
+  (pure:m ~)
+::
+++  serve-send
+  |=  [eyre-id=@ta nexus-root=tape acct-head=@ta]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  acct-key=@ta  (cat 3 acct-head '.wallet_account')
+  =/  acct-ref=@t  (acct-ref-from-key acct-key)
+  ;<  lbls=labels:b329  bind:m  load-labels
+  ?.  (has-account:aio lbls acct-ref)
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Account not found')])
+    (pure:m ~)
+  =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
+  =/  stype=script-type  (get-acct-script-type:aio lbls acct-ref)
+  =/  og=(unit parsed-origin:b329)  (get-acct-origin:aio lbls acct-ref)
+  =/  wallet-xpub=@t
+    ?~  og  ''
+    (fall (fp-to-xpub:aio lbls fingerprint.u.og) '')
+  =/  acct-name=@t  (get-acct-name:aio lbls acct-ref)
+  =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
+    (load-recv-chng lbls acct-ref)
+  ;<  now=@da  bind:m  get-time:io
+  ;<  dr=(unit transaction:drft)  bind:m  (load-draft acct-ref)
+  =/  wal-name=@t  ?:(=('' wallet-xpub) '' (get-wallet-name:aio lbls wallet-xpub))
+  ;<  ~  bind:m  (send-html eyre-id (send-page:acct-ui nexus-root acct-name (trip acct-ref) network stype recv chng dr now wal-name))
+  (pure:m ~)
+::
+++  serve-addr
+  |=  [eyre-id=@ta nexus-root=tape acct-head=@ta chain=@ta idx-ta=@ta]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  acct-key=@ta  (cat 3 acct-head '.wallet_account')
+  =/  acct-ref=@t  (acct-ref-from-key acct-key)
+  ;<  lbls=labels:b329  bind:m  load-labels
+  ?.  (has-account:aio lbls acct-ref)
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Account not found')])
+    (pure:m ~)
+  =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
+  =/  chain-tag=?(%recv %chng)  ?:(?=(%recv chain) %recv %chng)
+  =/  idx=@ud  (fall (slaw %ud idx-ta) 0)
+  =/  chain-list=(list [@ud address-data])
+    ?:  ?=(%recv chain-tag)
+      recv:(load-recv-chng lbls acct-ref)
+    chng:(load-recv-chng lbls acct-ref)
+  =/  dat=(unit address-data)
+    |-
+    ?~  chain-list  ~
+    ?:  =(idx -.i.chain-list)  `+.i.chain-list
+    $(chain-list t.chain-list)
+  ?~  dat
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Address not found')])
+    (pure:m ~)
+  =/  akh=tape  (trip acct-head)
+  =/  txs=tx-map  (build-acct-tx-map lbls acct-ref)
+  ;<  ~  bind:m  (send-html eyre-id (addr-detail-page:sail nexus-root idx u.dat chain-tag network akh txs))
+  (pure:m ~)
+::
+++  serve-tx
+  |=  [eyre-id=@ta nexus-root=tape acct-head=@ta txid=@ta]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  acct-key=@ta  (cat 3 acct-head '.wallet_account')
+  =/  acct-ref=@t  (acct-ref-from-key acct-key)
+  ;<  lbls=labels:b329  bind:m  load-labels
+  ?.  (has-account:aio lbls acct-ref)
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Account not found')])
+    (pure:m ~)
+  =/  network=network:wt  (get-acct-network:aio lbls acct-ref)
+  =/  txs=tx-map  (build-acct-tx-map lbls acct-ref)
+  =/  tx=(unit transaction)  (~(get by txs) txid)
+  ?~  tx
+    ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[404 ~] `(as-octs:mimes:html 'Transaction not found')])
+    (pure:m ~)
+  =/  [recv=(list [@ud address-data]) chng=(list [@ud address-data])]
+    (load-recv-chng lbls acct-ref)
+  =/  hit=(unit [idx=@ud chain=?(%recv %chng) address-data])
+    (find-tx-addr u.tx recv chng)
+  =/  akh=tape  (trip acct-head)
+  =/  [hit-idx=@ud hit-chain=?(%recv %chng) dat=address-data]
+    (fall hit [0 %recv *address-data])
+  ;<  ~  bind:m  (send-html eyre-id (tx-detail-page:sail nexus-root u.tx hit-idx hit-chain dat network akh txs))
+  (pure:m ~)
+::
+::  +serve-send-stream: SSE stream for send page
+::
+++  serve-send-stream
+  |=  [eyre-id=@ta req=inbound-request:eyre acct-head=@ta]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  acct-key=@ta  (cat 3 acct-head '.wallet_account')
   ?.  (is-sse-request:http-utils req)
     ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'SSE only')])
     (pure:m ~)
@@ -3158,12 +3210,15 @@
       (send-sse-fragment eyre-id 'send-result' (result-ui:acct-ui res))
     $
   ==
-::  +handle-addr-stream: SSE stream for address detail page
+::  +serve-addr-stream: SSE stream for address detail page
 ::
-++  handle-addr-stream
-  |=  [eyre-id=@ta req=inbound-request:eyre acct-key=@ta chain-tag=?(%recv %chng) idx=@ud akh-ta=@ta]
+++  serve-addr-stream
+  |=  [eyre-id=@ta req=inbound-request:eyre acct-head=@ta chain=@ta idx-ta=@ta]
   =/  m  (fiber:fiber:nexus ,~)
   ^-  form:m
+  =/  acct-key=@ta  (cat 3 acct-head '.wallet_account')
+  =/  chain-tag=?(%recv %chng)  ?:(?=(%recv chain) %recv %chng)
+  =/  idx=@ud  (fall (slaw %ud idx-ta) 0)
   ?.  (is-sse-request:http-utils req)
     ;<  ~  bind:m  (send-simple:http-res:io eyre-id [[400 ~] `(as-octs:mimes:html 'SSE only')])
     (pure:m ~)
@@ -3196,7 +3251,7 @@
       ?:  =(idx -.i.chain-list)  `+.i.chain-list
       $(chain-list t.chain-list)
     ?~  dat  $
-    =/  akh=tape  (trip akh-ta)
+    =/  akh=tape  (trip acct-head)
     ;<  reg=proc-registry  bind:m  load-registry
     =/  acct-procs=account-procs
       (fall (~(get by accounts.reg) as-ref) *account-procs)
