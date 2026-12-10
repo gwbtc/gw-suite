@@ -147,8 +147,17 @@
         :: hand the outcome to responses.sig to materialize and save
         ::
         (deliver-response:fc id req-json ok code err body)
-        ::  the manager: take each result a query hands off, materialize it
-        ::  as responses/<id> -- inert, the caller reads it -- and log it
+        ::  responses/<id>: an answer, for exactly as long as it takes to
+        ::  hand over. Writing it is the news its caller is waiting on, and
+        ::  that news carries what it held -- pinned until the caller reads
+        ::  it -- so there is nothing left to keep. A fiber that finishes
+        ::  saves its grub for the watchers and then deletes it, which is
+        ::  the whole of this one's work.
+        ::
+          [[%responses ~] @]
+        (pure:m ~)
+        ::  the manager: take each result a query hands off and materialize
+        ::  it as responses/<id>, which delivers itself and goes
         ::
           [~ %'responses.sig']
         ::

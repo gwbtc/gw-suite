@@ -213,29 +213,19 @@
   ;<  ~  bind:m  (drop:io /esplora-ask road)
   ;<  *  bind:m  (cull-soft:io road)
   (pure:m ~)
-::  +answered: what the grub holds now. ~ means not yet — a pending grub
-::  is the question, still being worked.
-::
-++  answered
-  |=  =road:tarball
-  =/  m  (fiber:fiber:nexus ,(unit (each (map @t json) @tas)))
-  ^-  form:m
-  ;<  =view:nexus  bind:m  (peek:io road ~)
-  ?.  ?=([%file *] view)  (pure:m `|+%gone)
-  ?:  (is-boom:tarball sang.view)  (pure:m `|+%junk)
-  =/  res=(each json tang)  (mule |.(!<(json (need-vase:tarball sang.view))))
-  ?.  ?=(%& -.res)  (pure:m `|+%junk)
-  ?.  ?=([%o *] p.res)  (pure:m `|+%junk)
-  =/  jon=json  p.res
-  ?.  ?=([~ %s %done] (~(get by p.p.res) 'status'))  (pure:m ~)
-  (pure:m `&+p.p.res)
+
 ::  +collect: wait for the answer.
 ::
-::  News is what wakes us and a peek is what reads it, since a wave
-::  carries revisions and not content. The timer is not impatience: an
-::  input has to be able to arrive even when no news does, or a fiber
-::  that was offered its news during a peek has nothing left to wake it.
-::  Running out of +patience is %slow.
+::  The news carries it. A subscription is a peek on every change, so the
+::  news that says the answer grub exists also hands over what it held --
+::  pinned until this take is consumed, so the answer can be gone again
+::  by the time we read it, and is. Nothing is peeked.
+::
+::  The first news arrives on subscribing, before the grub exists, and
+::  carries no read; so does the wave for its removal. Each is waited
+::  through. The timer is the deadline a provider that never answers
+::  would otherwise escape: no answer means no news, and no news means
+::  nothing to wake this. Running out of +patience is %slow.
 ::
 ++  collect
   |=  =road:tarball
@@ -243,14 +233,20 @@
   ^-  form:m
   =/  left=@ud  (div patience interval)
   |-
-  ;<  ans=(unit (each (map @t json) @tas))  bind:m  (answered road)
-  ?^  ans  (pure:m u.ans)
   ?:  =(0 left)  (pure:m |+%slow)
   ;<  now=@da  bind:m  get-time:io
   ;<  ~  bind:m  (set-timer:io /esplora-tick (add now interval))
-  ;<  *  bind:m  (take-news-or-wake-on:io /esplora-ask /esplora-tick)
+  ;<  got=read-or-wake:io  bind:m
+    (take-read-or-wake-on:io /esplora-ask /esplora-tick)
   ;<  ~  bind:m  (cancel-timer:io /esplora-tick)
-  $(left (dec left))
+  ?:  ?=(%wake -.got)  $(left (dec left))
+  ?.  ?=([~ %file *] read.got)  $(left (dec left))
+  =/  res=(each json tang)
+    (mule |.(!<(json (need-vase:tarball sang.u.read.got))))
+  ?.  ?=(%& -.res)  (pure:m |+%junk)
+  ?.  ?=([%o *] p.res)  (pure:m |+%junk)
+  ?.  ?=([~ %s %done] (~(get by p.p.res) 'status'))  $(left (dec left))
+  (pure:m &+p.p.res)
 ::  +interval, +patience: how often an input is guaranteed, and how long
 ::  to keep waiting. @esplora answers in a few seconds when the provider
 ::  is well.
