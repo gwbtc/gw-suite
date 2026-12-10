@@ -263,7 +263,13 @@
   =/  want=@ud  (min tip (add have 10))
   ;<  rows=(list json)  bind:m  (ask-blocks where network want)
   ?~  rows  (pure:m |+'the chain service returned no blocks')
-  (pure:m (seat-all c (ascending-above rows have)))
+  ::  a batch with nothing above what we hold is not an advance. Seating
+  ::  it saves the chain unchanged and comes back in a second, so it says
+  ::  so and waits like any other failure to move.
+  =/  above=(list json)  (ascending-above rows have)
+  ?~  above
+    (pure:m |+(crip "asked for {(a-co:co want)}, got nothing above {(a-co:co have)}"))
+  (pure:m (seat-all c above))
 ::  +seat-all: verify and add a batch, in order. The first one that
 ::  does not check stops the batch and says why.
 ::
