@@ -131,9 +131,14 @@
           [%over %& [/ %'TODO.md'] [[/ %mime] todo-md]]                       ::  the roadmap
           [%fall %& [/ %'web.sig'] [[/ %sig] ~]]                             ::  the page's http binding
           [%fall %| /requests empty-dir:loader]                             ::  one fiber per inbound http request
-          ::  permissions: the roads it asks for
+          ::  the roads it asks for, and what the shell granted. grant.json
+          ::  is %stay, not %fall: a reload keeps only what the bole lists,
+          ::  so listing it preserves the grant -- drop the row and the
+          ::  weir is empty after every reload, and the first road it
+          ::  reaches for is vetoed
           ::
           [%over %& [/ %'weir.json'] [[/ %json] (as-json:loader weir-mime)]]  ::  the roads it asks for, and why
+          [%stay %& [/ %'grant.json']]                                       ::  what the shell wrote on approval
           ::  the relay machine: a supervisor, a client per relay, the index writer
           ::
           [%fall %& [/ %'main.sig'] [[/ %sig] ~]]                            ::  the supervisor: ensures a client per relay
