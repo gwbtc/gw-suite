@@ -166,12 +166,12 @@
   |=  jon=json
   ^-  (unit request)
   =/  net=network
-    (fall ((soft network) (~(get-string jo:json-utils jon) 'network')) %main)
+    (fall ((soft network) (~(gut-string jo:json-utils jon) 'network' '')) %main)
   =/  need
     |=  k=@t  ^-  (unit @t)
-    =/  v  (~(get-string jo:json-utils jon) k)
+    =/  v  (~(gut-string jo:json-utils jon) k '')
     ?:(=('' v) ~ `v)
-  ?+    (~(get-string jo:json-utils jon) 'op')  ~
+  ?+    (~(gut-string jo:json-utils jon) 'op' '')  ~
       %price      `[%price ~]
       %tip        `[%tip net]
       %address    =/(a (need 'address') ?~(a ~ `[%address net u.a]))

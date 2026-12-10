@@ -134,8 +134,8 @@
         :: extract the id and request this grub holds
         ::
         ;<  own=json  bind:m  (get-state-as:io ,json)
-        =/  id=@t  (~(get-string jo:json-utils own) 'id')
-        =/  req=json  (~(get-object jo:json-utils own) 'req')
+        =/  id=@t  (~(gut-string jo:json-utils own) 'id' '')
+        =/  req=json  (~(gut-object jo:json-utils own) 'req' [%o ~])
         =/  q=(unit question)  (parse-question req)
         :: handle bad question
         ::
@@ -197,7 +197,7 @@
         ::  orient: which chain we follow, and the headers we hold for it
         ::
         ;<  conf=json  bind:m  (read-json (walk:fc [%& / %'config.json']))
-        =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
+        =/  net=network  (net-of (~(gut-string jo:json-utils conf) 'network' ''))
         ;<  chains=(map network spv-chain)  bind:m  (read-chain (walk:fc [%& / %'chain.spv_chain']))
         =/  c=spv-chain  (fall (~(get by chains) net) *spv-chain)
         ::  reach the chain service and read its tip
@@ -214,7 +214,7 @@
         ::  tip -- the oldest block this ship will ever vouch for
         ::
         ?:  =(0 checkpoint-height.c)
-          =/  lookback=@ud  (~(get-number jo:json-utils conf) 'lookback' 1.008)
+          =/  lookback=@ud  (~(gut-number jo:json-utils conf) 'lookback' %ud 1.008)
           ;<  planted=(each spv-chain @t)  bind:m  (plant-checkpoint u.where net c u.tip lookback)
           ?:  ?=(%| -.planted)
             ;<  ~  bind:m  (stall:fc net p.planted ~m1)
@@ -278,17 +278,17 @@
   ^-  (each spv-chain @t)
   ?~  rows  &+c
   =/  j=json  i.rows
-  =/  height=@ud  (~(get-number jo:json-utils j) 'height' 0)
+  =/  height=@ud  (~(gut-number jo:json-utils j) 'height' %ud 0)
   =/  hed=(unit block-header:spv)
     %:  header-from-fields:spv
       height
-      (~(get-string jo:json-utils j) 'id')
-      (~(get-number jo:json-utils j) 'version' 0)
-      (~(get-string jo:json-utils j) 'previousblockhash')
-      (~(get-string jo:json-utils j) 'merkle_root')
-      (~(get-number jo:json-utils j) 'timestamp' 0)
-      (~(get-number jo:json-utils j) 'bits' 0)
-      (~(get-number jo:json-utils j) 'nonce' 0)
+      (~(gut-string jo:json-utils j) 'id' '')
+      (~(gut-number jo:json-utils j) 'version' %ud 0)
+      (~(gut-string jo:json-utils j) 'previousblockhash' '')
+      (~(gut-string jo:json-utils j) 'merkle_root' '')
+      (~(gut-number jo:json-utils j) 'timestamp' %ud 0)
+      (~(gut-number jo:json-utils j) 'bits' %ud 0)
+      (~(gut-number jo:json-utils j) 'nonce' %ud 0)
     ==
   ?~  hed
     |+(crip "block {(a-co:co height)}: fields do not hash to the id given for them")
@@ -297,9 +297,9 @@
   ::  agree, which is the check that catches a byte-order mistake on
   ::  the first block instead of never: a wrong `bits` does not break
   ::  anything visibly, it just quietly makes proof of work meaningless.
-  =/  said-bits=@ud  (~(get-number jo:json-utils j) 'bits' 0)
-  =/  said-time=@ud  (~(get-number jo:json-utils j) 'timestamp' 0)
-  =/  said-nonce=@ud  (~(get-number jo:json-utils j) 'nonce' 0)
+  =/  said-bits=@ud  (~(gut-number jo:json-utils j) 'bits' %ud 0)
+  =/  said-time=@ud  (~(gut-number jo:json-utils j) 'timestamp' %ud 0)
+  =/  said-nonce=@ud  (~(gut-number jo:json-utils j) 'nonce' %ud 0)
   ?.  =(said-bits `@ud`bits.u.hed)
     |+(crip "block {(a-co:co height)}: we read difficulty {(a-co:co `@ud`bits.u.hed)} where the chain service says {(a-co:co said-bits)}")
   ?.  =(said-time timestamp.u.hed)
@@ -334,11 +334,11 @@
 ++  parse-action
   |=  jon=json
   ^-  (unit action)
-  =/  id=@t  (~(get-string jo:json-utils jon) 'id')
+  =/  id=@t  (~(gut-string jo:json-utils jon) 'id' '')
   =/  req=(unit json)  (~(get-field jo:json-utils jon) 'req')
   ?:  |(=('' id) ?=(~ req))
     ~
-  ?:  =('reset' (~(get-string jo:json-utils u.req) 'op'))
+  ?:  =('reset' (~(gut-string jo:json-utils u.req) 'op' ''))
     `[%reset ~]
   `[%query id u.req]
 ::  +take-action: the next action a poke asks for, or ~ for a poke that is not
@@ -370,9 +370,9 @@
 ++  parse-question
   |=  req=json
   ^-  (unit question)
-  ?+    (~(get-string jo:json-utils req) 'op')  ~
+  ?+    (~(gut-string jo:json-utils req) 'op' '')  ~
       %verify
-    `[%verify (~(get-string jo:json-utils req) 'txid')]
+    `[%verify (~(gut-string jo:json-utils req) 'txid' '')]
   ==
 ::  $verdict: what the verifier concludes about a transaction -- whether it
 ::  sits in a block this ship verified, why, and at what height if known.
@@ -424,13 +424,13 @@
     ^-  form:m
     ?:  =('' txid)  (pure:m [%.n 'no txid given' ~])
     ;<  conf=json  bind:m  (read-json (walk [%& / %'config.json']))
-    =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
+    =/  net=network  (net-of (~(gut-string jo:json-utils conf) 'network' ''))
     ;<  where=(unit path)  bind:m  esplora-base
     ?~  where  (pure:m [%.n 'no road to the chain service' ~])
     ;<  proof=json  bind:m  (ask-body u.where (merkle:question:esp net txid))
     ?.  ?=([%o *] proof)  (pure:m [%.n 'the chain service has no proof for it' ~])
-    =/  height=@ud  (~(get-number jo:json-utils proof) 'block_height' 0)
-    =/  pos=@ud  (~(get-number jo:json-utils proof) 'pos' 0)
+    =/  height=@ud  (~(gut-number jo:json-utils proof) 'block_height' %ud 0)
+    =/  pos=@ud  (~(gut-number jo:json-utils proof) 'pos' %ud 0)
     =/  branch=(list @t)
       =/  br=(unit json)  (~(get-field jo:json-utils proof) 'merkle')
       ?.  ?=([~ %a *] br)  ~
@@ -487,10 +487,10 @@
     ?~  body  (reply eyre-id 400 'json body required')
     ;<  cur=json  bind:m  (read-json (walk [%& / %'config.json']))
     =/  net=@t
-      =/  g=@t  (~(get-string jo:json-utils u.body) 'network')
-      ?:(=('' g) (~(get-string jo:json-utils cur) 'network') g)
+      =/  g=@t  (~(gut-string jo:json-utils u.body) 'network' '')
+      ?:(=('' g) (~(gut-string jo:json-utils cur) 'network' '') g)
     =/  look=@ud
-      (~(get-number jo:json-utils u.body) 'lookback' (~(get-number jo:json-utils cur) 'lookback' 1.008))
+      (~(gut-number jo:json-utils u.body) 'lookback' %ud (~(gut-number jo:json-utils cur) 'lookback' %ud 1.008))
     ;<  ~  bind:m
       %+  put:io  (walk [%& / %'config.json'])
       :-  [/ %json]
@@ -512,7 +512,7 @@
       =/  p  (get-key:kv:html-utils 'page' args)
       ?~(p 0 (fall (rush u.p dem) 0))
     ;<  conf=json  bind:m  (read-json (walk [%& / %'config.json']))
-    =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
+    =/  net=network  (net-of (~(gut-string jo:json-utils conf) 'network' ''))
     ;<  chains=(map network spv-chain)  bind:m  (read-chain (walk [%& / %'chain.spv_chain']))
     =/  c=spv-chain  (fall (~(get by chains) net) *spv-chain)
     %+  send-json  eyre-id
@@ -531,7 +531,7 @@
     ;<  conf=json  bind:m  (read-json (walk [%& / %'config.json']))
     ;<  st=json  bind:m  (read-json (walk [%& / %'status.json']))
     ;<  chains=(map network spv-chain)  bind:m  (read-chain (walk [%& / %'chain.spv_chain']))
-    =/  net=network  (net-of (~(get-string jo:json-utils conf) 'network'))
+    =/  net=network  (net-of (~(gut-string jo:json-utils conf) 'network' ''))
     =/  c=spv-chain  (fall (~(get by chains) net) *spv-chain)
     %+  send-json  eyre-id
     %-  pairs:enjs:format
@@ -602,7 +602,7 @@
 ++  parse-answer
   |=  jon=json
   ^-  (unit answer)
-  =/  id=@t  (~(get-string jo:json-utils jon) 'id')
+  =/  id=@t  (~(gut-string jo:json-utils jon) 'id' '')
   ?:  =('' id)  ~
   =/  height=(unit @ud)
     =/  h=(unit json)  (~(get-field jo:json-utils jon) 'height')
@@ -610,10 +610,10 @@
     ?.  ?=([%n *] u.h)  ~
     (rush p.u.h dem)
   =/  =verdict
-    :+  (~(get-bool jo:json-utils jon) 'verified' %.n)
-      (~(get-string jo:json-utils jon) 'why')
+    :+  (~(gut-bool jo:json-utils jon) 'verified' %.n)
+      (~(gut-string jo:json-utils jon) 'why' '')
     height
-  `[id (~(get-object jo:json-utils jon) 'request') verdict]
+  `[id (~(gut-object jo:json-utils jon) 'request' [%o ~]) verdict]
 ::  +response-json: the verdict as the inert answer the caller reads, with
 ::  the request it answers and the time it was materialized.
 ::
@@ -679,7 +679,7 @@
   =/  asc=(list json)  (flop rows)
   |-  ^-  (list json)
   ?~  asc  ~
-  ?:  (gth (~(get-number jo:json-utils i.asc) 'height' 0) have)
+  ?:  (gth (~(gut-number jo:json-utils i.asc) 'height' %ud 0) have)
     [i.asc $(asc t.asc)]
   $(asc t.asc)
 ::  +highest: the top of what we hold, or the checkpoint

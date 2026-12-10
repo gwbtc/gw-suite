@@ -399,8 +399,8 @@
 ++  activity-entry
   |=  [=answer now=@da]
   ^-  entry
-  :*  (~(get-string jo:json-utils req.answer) 'op')
-      (~(get-string jo:json-utils req.answer) 'network')
+  :*  (~(gut-string jo:json-utils req.answer) 'op' '')
+      (~(gut-string jo:json-utils req.answer) 'network' '')
       ok.answer
       code.answer
       err.answer
