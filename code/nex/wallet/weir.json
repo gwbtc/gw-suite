@@ -19,6 +19,14 @@
     {
       "road": "@spv/main.sig",
       "why": "ask whether a transaction is in a block this ship verified"
+    },
+    {
+      "road": "/sys/scry/main.sig",
+      "why": "read the bitcoin light client on this ship: its height and peers"
+    },
+    {
+      "road": "/sys/gall/main.sig",
+      "why": "ask grubbery to watch the light client, for the filters and blocks it only serves to a subscriber"
     }
   ],
   "peek": [
@@ -33,6 +41,10 @@
     {
       "road": "/sys/link/",
       "why": "find itself by name, @wallet, from its procs and its tools"
+    },
+    {
+      "road": "/sys/gall/",
+      "why": "read what the light client answered, materialized from the subscription"
     }
   ],
   "make": [
