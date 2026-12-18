@@ -1,0 +1,414 @@
+::  /lib/pail-ui: the web app's pages, in sail
+::
+::    a page is one directory of the store, one item, or the settings.
+::    the pages only read: app.js does the writing, through the S3
+::    endpoint at /pail, the same path every other client takes.
+::
+/<  pl  /lib/pail.hoon
+/<  fi  /lib/feather-icons.hoon
+|%
+::  $item: a stored file as a page shows it. .names are its grub names
+::  under /objects.
+::
++$  item  [names=path key=@t type=@t size=@ud when=@da open=?]
+::  $tile: a collection as its parent shows it
+::
++$  tile  [names=path count=@ud shots=(list item) open=?]
+::  $link: how an item is shared: its plain url and whether eyre caches
+::  it, or presigned urls, each with how long it lasts
+::
++$  link  (each [url=@t live=?] (list [label=tape url=@t]))
+::  +regions: the names offered for the region. only the signature reads
+::  it, but some clients refuse a name AWS does not use.
+::
+++  regions
+  ^-  (list @t)
+  :~  'us-east-1'  'us-east-2'  'us-west-1'  'us-west-2'
+      'eu-west-1'  'eu-west-2'  'eu-central-1'
+      'ap-southeast-1'  'ap-northeast-1'
+  ==
+::  +document: a page of the app around .body
+::
+++  document
+  |=  [title=tape here=path body=marl]
+  ^-  @t
+  %-  crip
+  %+  weld  "<!doctype html>"
+  %-  en-xml:html
+  ;html
+    ;head
+      ;meta(charset "utf-8");
+      ;meta(name "viewport", content "width=device-width, initial-scale=1");
+      ;title: {title}
+      ;link(rel "icon", type "image/svg+xml", href "/grubbery/pail/icon.svg");
+      ;link(rel "stylesheet", href "/grubbery/pail/app.css");
+    ==
+    ;body
+      ;header
+        ;nav.crumbs
+          ;*  (crumbs here)
+        ==
+        ;a.button(href "/grubbery/pail/settings"): Settings
+      ==
+      ;main
+        ;*  body
+      ==
+      ;script(src "/grubbery/pail/app.js");
+    ==
+  ==
+::  +crumbs: Pail, then each collection down to .here. each is a drop
+::  target, so an item can be moved up.
+::
+++  crumbs
+  |=  here=path
+  ^-  marl
+  :-  ;a(href "/grubbery/pail", data-dir ""): Pail
+  =|  at=path
+  |-  ^-  marl
+  ?~  here  ~
+  =.  at  (snoc at i.here)
+  :-  ;a(href (trip (in-url at)), data-dir (trip (dir-key at))): {(trip (de-name:pl i.here))}
+  $(here t.here)
+::  +browse: one collection: its collections as tiles, then its items,
+::  newest first, after a card for uploading files and making a
+::  collection. files dropped anywhere
+::  below the header land here. the top has no default to set, so no
+::  share form.
+::
+++  browse
+  |=  [here=path tiles=(list tile) items=(list item) open=?]
+  ^-  @t
+  =/  key=tape  (trip (dir-key here))
+  =/  title=tape  ?~(here "Pail" (dir-name here))
+  %^  document  title  here
+  :~  ;section.bar
+        ;*  ?~(here ~ [(default-form open here) ~])
+      ==
+      ;p#status.muted;
+      ;div.grid
+        ;div#drop.card.drop(data-here key)
+          ;div.picks
+            ;label.button
+              ;span: Upload files
+              ;input#pick(type "file", multiple "");
+            ==
+            ;button#new-collection(type "button"): New collection
+          ==
+        ==
+        ;*  (turn tiles tile-card)
+        ;*  (turn items item-card)
+      ==
+  ==
+::  +default-form: whether new items in a collection start public, with
+::  a button that flips it
+::
+++  default-form
+  |=  [open=? here=path]
+  ^-  manx
+  ;form.share(method "post", action "/grubbery/pail/share")
+    ;input(type "hidden", name "dir", value (trip (rap 3 (join '/' here))));
+    ;input(type "hidden", name "back", value (trip (in-url here)));
+    ;input(type "hidden", name "open", value ?:(open "0" "1"));
+    ;span.muted: {?:(open "New items here are public." "New items here are private.")}
+    ;button.small(type "submit"): {?:(open "Make private" "Make public")}
+  ==
+::  +tile-card: a collection, showing its newest pictures and a count
+::
+++  tile-card
+  |=  =tile
+  ^-  manx
+  ;a.card.collection(href (trip (in-url names.tile)), data-dir (trip (dir-key names.tile)))
+    ;div.shots
+      ;*  (turn shots.tile |=(=item (preview item |)))
+    ==
+    ;div.label
+      ;span.name: {(trip (de-name:pl (rear names.tile)))}
+      ;span.muted: {(count-text count.tile)}
+    ==
+  ==
+::  +item-card: one item in the grid, with its actions as icons
+::
+++  item-card
+  |=  =item
+  ^-  manx
+  =/  name=tape  (trip (de-name:pl (rear names.item)))
+  =/  src=tape  (trip (key-path:pl key.item))
+  ;div.card.item(draggable "true", data-key (trip key.item))
+    ;a.thumb(href (trip (item-url names.item)))
+      ;+  (preview item |)
+    ==
+    ;div.label
+      ;span.name(title name): {name}
+      ;span.muted: {(size-text size.item)}
+    ==
+    ;div.actions
+      ;*  ?.  open.item  ~
+          :_  ~
+          ;button.icon(type "button", data-copy src, title "Copy link", aria-label "Copy link")
+            ;+  (make:fi 'link')
+          ==
+      ;a.button.icon(href src, download name, title "Download", aria-label "Download")
+        ;+  (make:fi 'download')
+      ==
+      ;button.icon.danger(type "button", data-delete (trip key.item), title "Delete", aria-label "Delete")
+        ;+  (make:fi 'trash-2')
+      ==
+    ==
+  ==
+::  +preview: an item as a picture, a player, or a badge of its type.
+::  .big is the detail page's, with controls.
+::
+++  preview
+  |=  [=item big=?]
+  ^-  manx
+  =/  src=tape  (trip (key-path:pl key.item))
+  ?-    (kind:pl type.item)
+      %image
+    ;img(src src, loading "lazy", alt "");
+  ::
+      %video
+    ?:  big
+      ;video(src src, controls "", preload "metadata");
+    ;video(src src, muted "", preload "metadata");
+  ::
+      %audio
+    ?:  big
+      ;audio(src src, controls "");
+    ;span.badge: audio
+  ::
+      %other
+    ;span.badge: {(badge item)}
+  ==
+::  +detail: one item: a large preview, what it is, who can see it, its
+::  link, and moving or deleting it
+::
+++  detail
+  |=  [=item =link dirs=(list path)]
+  ^-  @t
+  =/  name=tape  (trip (de-name:pl (rear names.item)))
+  =/  src=tape  (trip (key-path:pl key.item))
+  =/  here=path  (snip names.item)
+  %^  document  name  here
+  :~  ;section.detail
+        ;div.stage
+          ;+  (preview item &)
+        ==
+        ;div.facts
+          ;h1: {name}
+          ;dl
+            ;dt: Size
+            ;dd: {(size-text size.item)}
+            ;dt: Added
+            ;dd: {(stamp when.item)}
+            ;dt: Type
+            ;dd: {(trip type.item)}
+          ==
+          ;h2: Who can see this
+          ;form.share(method "post", action "/grubbery/pail/share")
+            ;input(type "hidden", name "key", value (trip key.item));
+            ;input(type "hidden", name "back", value (trip (item-url names.item)));
+            ;input(type "hidden", name "open", value ?:(open.item "0" "1"));
+            ;span: {?:(open.item "Anyone with the link." "Only you.")}
+            ;button.small(type "submit"): {?:(open.item "Make private" "Let anyone with the link see it")}
+          ==
+          ;h2: Link
+          ;+  (link-block link)
+          ;div.buttons
+            ;a.button(href src, download name): Download
+            ;button.danger(type "button", data-delete (trip key.item), data-back (trip (in-url here))): Delete
+          ==
+          ;h2: Move to
+          ;form#move(data-key (trip key.item))
+            ;select#move-to
+              ;*  %+  turn  dirs
+                  |=  d=path
+                  ^-  manx
+                  ;option(value (trip (dir-key d))): {(dir-name d)}
+            ==
+            ;button.small(type "submit"): Move
+          ==
+        ==
+      ==
+  ==
+::  +link-block: the item's link: plain when it is public, presigned when
+::  it is not
+::
+++  link-block
+  |=  =link
+  ^-  manx
+  ?-    -.link
+      %&
+    ;div.links
+      ;code: {(trip url.p.link)}
+      ;button.small(type "button", data-copy (trip url.p.link)): Copy
+      ;+  ?:  live.p.link
+            ;span.muted: Served from the cache.
+          ;span.muted: Served by the app on each request.
+    ==
+  ::
+      %|
+    ?~  p.link
+      ;p.muted: Make an access key in Settings to share a private link.
+    ;div.links
+      ;span.muted: Copy a private link that lasts
+      ;*  %+  turn  p.link
+          |=  [label=tape url=@t]
+          ^-  manx
+          ;button.small(type "button", data-copy (trip url)): {label}
+    ==
+  ==
+::  +settings: what an S3 client asks for, the region, and the keys
+::
+++  settings
+  |=  [origin=@t region=@t keys=(list access:pl)]
+  ^-  @t
+  %^  document  "Pail settings"  ~
+  :~  ;section.panel
+        ;h2: Connect an S3 client
+        ;p.muted: Use path-style addressing: forcePathStyle in the AWS SDKs, --s3-force-path-style in rclone.
+        ;dl.creds
+          ;dt: Endpoint
+          ;dd
+            ;code: {(trip origin)}
+            ;button.small(type "button", data-copy (trip origin)): Copy
+          ==
+          ;dt: Bucket
+          ;dd
+            ;code: {(trip bucket:pl)}
+          ==
+          ;dt: Region
+          ;dd
+            ;form.inline(method "post", action "/grubbery/pail/settings")
+              ;select(name "region")
+                ;*  %+  turn  regions
+                    |=  r=@t
+                    ^-  manx
+                    ?:  =(r region)
+                      ;option(value (trip r), selected ""): {(trip r)}
+                    ;option(value (trip r)): {(trip r)}
+              ==
+              ;button.small(type "submit"): Save
+            ==
+          ==
+        ==
+      ==
+      ;section.panel
+        ;h2: Access keys
+        ;table
+          ;thead
+            ;tr
+              ;th: Access key ID
+              ;th: Secret access key
+              ;th: Prefix
+              ;th: Rights
+              ;th;
+            ==
+          ==
+          ;tbody
+            ;*  (turn keys key-row)
+          ==
+        ==
+        ;form.inline.add(method "post", action "/grubbery/pail/key")
+          ;input(type "hidden", name "action", value "new");
+          ;input(name "prefix", placeholder "prefix, as photos/ (empty for all)");
+          ;label
+            ;input(type "checkbox", name "write", value "1", checked "");
+            ;span: may write
+          ==
+          ;button.small(type "submit"): Add key
+        ==
+      ==
+  ==
+::  +key-row: one access key, its secret hidden until asked for
+::
+++  key-row
+  |=  =access:pl
+  ^-  manx
+  ;tr
+    ;td
+      ;code: {(trip id.access)}
+      ;button.small(type "button", data-copy (trip id.access)): Copy
+    ==
+    ;td
+      ;details
+        ;summary: Show
+        ;code: {(trip secret.access)}
+        ;button.small(type "button", data-copy (trip secret.access)): Copy
+      ==
+    ==
+    ;td: {?:(=('' prefix.access) "everything" (trip prefix.access))}
+    ;td: {?:(write.access "read and write" "read")}
+    ;td
+      ;form(method "post", action "/grubbery/pail/key", data-confirm "Revoke {(trip id.access)}? Clients using it stop working.")
+        ;input(type "hidden", name "action", value "revoke");
+        ;input(type "hidden", name "id", value (trip id.access));
+        ;button.small.danger(type "submit"): Revoke
+      ==
+    ==
+  ==
+::
+::  urls and words
+::
+::  +in-url: a collection's page
+::
+++  in-url
+  |=  names=path
+  ^-  @t
+  ?~  names  '/grubbery/pail'
+  (cat 3 '/grubbery/pail/in' (rap 3 (turn names |=(n=@ta (cat 3 '/' n)))))
+::  +item-url: an item's page
+::
+++  item-url
+  |=  names=path
+  ^-  @t
+  (cat 3 '/grubbery/pail/item' (rap 3 (turn names |=(n=@ta (cat 3 '/' n)))))
+::  +dir-key: the S3 prefix of a collection, ending in /, or '' at the top
+::
+++  dir-key
+  |=  names=path
+  ^-  @t
+  ?~  names  ''
+  (cat 3 (names-key:pl names) '/')
+::  +dir-name: a collection as people read it
+::
+++  dir-name
+  |=  names=path
+  ^-  tape
+  ?~  names  "Pail"
+  (trip (rap 3 (join ' / ' (turn names de-name:pl))))
+::  +badge: what a file with no preview shows: its extension
+::
+++  badge
+  |=  =item
+  ^-  tape
+  =/  parts=(list @t)  (split-on:pl (de-name:pl (rear names.item)) '.')
+  ?:  (lth (lent parts) 2)  "file"
+  (trip (rear parts))
+::  +count-text: 1 item, 2 items
+::
+++  count-text
+  |=  n=@ud
+  ^-  tape
+  ?:  =(1 n)  "1 item"
+  "{(a-co:co n)} items"
+::  +size-text: a size in bytes, as people read it
+::
+++  size-text
+  |=  n=@ud
+  ^-  tape
+  ?:  (lth n 1.024)  "{(a-co:co n)} B"
+  =/  units=(list tape)  ~["KB" "MB" "GB" "TB"]
+  =/  base=@ud  1.024
+  |-  ^-  tape
+  ?:  |(?=([* ~] units) (lth n (mul base 1.024)))
+    =/  tenths=@ud  (div (mul n 10) base)
+    "{(a-co:co (div tenths 10))}.{(a-co:co (mod tenths 10))} {(head units)}"
+  $(units (tail units), base (mul base 1.024))
+::  +stamp: a date as 2026-12-17 14:05, in utc
+::
+++  stamp
+  |=  da=@da
+  ^-  tape
+  =/  d=date  (yore da)
+  "{(a-co:co y.d)}-{(two:pl m.d)}-{(two:pl d.t.d)} {(two:pl h.t.d)}:{(two:pl m.t.d)}"
+--
