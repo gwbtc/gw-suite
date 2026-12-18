@@ -41,30 +41,35 @@ async function move(key, dir) {
   return to
 }
 
-// dropping files anywhere uploads them into this collection; dropping an
-// item on a collection tile or a breadcrumb moves it there
+// dropping files on a collection tile or a breadcrumb uploads them into
+// that collection, and anywhere else below the header into this one.
+// dropping an item on a tile or a breadcrumb moves it there.
 const drop = $('drop')
-const here = drop ? drop.dataset.dir : null
+const here = drop ? drop.dataset.here : null
 let dragged = null
+const files = e => !dragged && e.dataTransfer.types.includes('Files')
+const within = (e, sel) => e.target.closest ? e.target.closest(sel) : null
+const takesFiles = e => files(e) && here !== null && !within(e, 'header')
 document.addEventListener('dragstart', e => {
-  const card = e.target.closest && e.target.closest('[data-key]')
+  const card = within(e, '[data-key]')
   dragged = card ? card.dataset.key : null
 })
 document.addEventListener('dragover', e => {
-  const target = e.target.closest && e.target.closest('[data-dir]')
-  if (dragged && target) { e.preventDefault(); target.classList.add('over') }
-  else if (!dragged && here !== null && e.dataTransfer.types.includes('Files')) {
-    e.preventDefault(); document.body.classList.add('dragging')
+  const target = within(e, '[data-dir]')
+  if (target && (dragged || files(e))) {
+    e.preventDefault(); target.classList.add('over'); document.body.classList.remove('dragging')
   }
+  else if (takesFiles(e)) { e.preventDefault(); document.body.classList.add('dragging') }
+  else document.body.classList.remove('dragging')
 })
 document.addEventListener('dragleave', e => {
-  const target = e.target.closest && e.target.closest('[data-dir]')
-  if (target) target.classList.remove('over')
+  const target = within(e, '[data-dir]')
+  if (target && !target.contains(e.relatedTarget)) target.classList.remove('over')
   if (!e.relatedTarget) document.body.classList.remove('dragging')
 })
 document.addEventListener('drop', async e => {
   document.body.classList.remove('dragging')
-  const target = e.target.closest && e.target.closest('[data-dir]')
+  const target = within(e, '[data-dir]')
   if (target) target.classList.remove('over')
   if (dragged) {
     e.preventDefault()
@@ -74,7 +79,9 @@ document.addEventListener('drop', async e => {
     }
     return
   }
-  if (here === null || !e.dataTransfer.files.length) return
+  if (!e.dataTransfer.files.length) return
+  if (target) { e.preventDefault(); upload(target.dataset.dir, [...e.dataTransfer.files]); return }
+  if (!takesFiles(e)) return
   e.preventDefault()
   upload(here, [...e.dataTransfer.files])
 })
@@ -86,7 +93,7 @@ const fresh = $('new-collection')
 if (fresh) fresh.addEventListener('click', async () => {
   const name = (prompt('Name the collection') || '').trim().replace(/\//g, '-')
   if (!name) return
-  const r = await s3(fresh.dataset.dir + name + '/', { method: 'PUT' })
+  const r = await s3(here + name + '/', { method: 'PUT' })
   r.ok ? location.reload() : say('Could not make ' + name + ' (' + r.status + ')')
 })
 

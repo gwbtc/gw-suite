@@ -5,6 +5,7 @@
 ::    endpoint at /pail, the same path every other client takes.
 ::
 /<  pl  /lib/pail.hoon
+/<  fi  /lib/feather-icons.hoon
 |%
 ::  $item: a stored file as a page shows it. .names are its grub names
 ::  under /objects.
@@ -69,7 +70,10 @@
   :-  ;a(href (trip (in-url at)), data-dir (trip (dir-key at))): {(trip (de-name:pl i.here))}
   $(here t.here)
 ::  +browse: one collection: its collections as tiles, then its items,
-::  newest first
+::  newest first, after a card for uploading files and making a
+::  collection. files dropped anywhere
+::  below the header land here. the top has no default to set, so no
+::  share form.
 ::
 ++  browse
   |=  [here=path tiles=(list tile) items=(list item) open=?]
@@ -78,22 +82,19 @@
   =/  title=tape  ?~(here "Pail" (dir-name here))
   %^  document  title  here
   :~  ;section.bar
-        ;div#drop.drop(data-dir key)
-          ;span: Drop files here, or
-          ;label.button
-            ;span: choose files
-            ;input#pick(type "file", multiple "");
-          ==
-        ==
-        ;div.tools
-          ;button#new-collection(type "button", data-dir key): New collection
-          ;+  (default-form open here)
-        ==
+        ;*  ?~(here ~ [(default-form open here) ~])
       ==
       ;p#status.muted;
-      ?:  &(?=(~ tiles) ?=(~ items))
-        ;p.empty: Nothing here yet.
       ;div.grid
+        ;div#drop.card.drop(data-here key)
+          ;div.picks
+            ;label.button
+              ;span: Upload files
+              ;input#pick(type "file", multiple "");
+            ==
+            ;button#new-collection(type "button"): New collection
+          ==
+        ==
         ;*  (turn tiles tile-card)
         ;*  (turn items item-card)
       ==
@@ -125,7 +126,7 @@
       ;span.muted: {(count-text count.tile)}
     ==
   ==
-::  +item-card: one item in the grid, with its three actions
+::  +item-card: one item in the grid, with its actions as icons
 ::
 ++  item-card
   |=  =item
@@ -138,14 +139,20 @@
     ==
     ;div.label
       ;span.name(title name): {name}
-      ;span.muted: {(size-text size.item)}{?:(open.item ", public" "")}
+      ;span.muted: {(size-text size.item)}
     ==
     ;div.actions
       ;*  ?.  open.item  ~
           :_  ~
-          ;button.small(type "button", data-copy src): Link
-      ;a.button.small(href src, download name): Get
-      ;button.small.danger(type "button", data-delete (trip key.item)): Delete
+          ;button.icon(type "button", data-copy src, title "Copy link", aria-label "Copy link")
+            ;+  (make:fi 'link')
+          ==
+      ;a.button.icon(href src, download name, title "Download", aria-label "Download")
+        ;+  (make:fi 'download')
+      ==
+      ;button.icon.danger(type "button", data-delete (trip key.item), title "Delete", aria-label "Delete")
+        ;+  (make:fi 'trash-2')
+      ==
     ==
   ==
 ::  +preview: an item as a picture, a player, or a badge of its type.

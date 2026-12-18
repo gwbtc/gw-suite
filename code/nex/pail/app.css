@@ -46,14 +46,24 @@ input, select {
   font: inherit; font-size: 12px; background: var(--panel); color: var(--fg);
   border: 1px solid var(--input); border-radius: 6px; padding: 4px 8px;
 }
-.bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
-.drop {
-  flex: 1; min-width: 260px; display: flex; align-items: center; gap: 8px; justify-content: center;
-  border: 1.5px dashed var(--input); border-radius: 8px; padding: 14px; color: var(--soft);
+.bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.bar:empty { display: none; }
+/* the page below the header takes dropped files, so it fills the window */
+body { min-height: 100vh; display: flex; flex-direction: column; }
+header { width: 100%; }
+main { flex: 1; width: 100%; }
+body.dragging main { background: var(--rule); border-radius: 8px; }
+/* the pick card: an item card's size (a square plus a two-line label)
+   with a dashed edge; the spacer sets its height when it sits alone */
+.card.drop { display: grid; place-items: center; background: transparent; border: 1px dashed var(--input); }
+.card.drop::before { content: ""; grid-area: 1 / 1; width: 100%; padding-bottom: calc(100% + 51.5px); }
+/* its two buttons sit with equal space above, between and below */
+.drop .picks {
+  grid-area: 1 / 1; align-self: stretch; display: flex; flex-direction: column;
+  align-items: center; justify-content: space-evenly;
 }
-.drop.over, body.dragging .drop { border-color: var(--link); color: var(--link); }
+body.dragging .card.drop { border-color: var(--link); }
 .drop input[type=file] { display: none; }
-.tools { display: flex; flex-direction: column; gap: 8px; justify-content: center; }
 form.share { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
 .card {
@@ -73,11 +83,12 @@ form.share { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 }
 .card.item:hover .actions { display: flex; }
 .actions button, .actions a.button { background: var(--panel); }
+.actions .icon { width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.actions .icon svg { width: 12px; height: 12px; }
 .badge {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase;
   font-size: 18px; font-weight: 600; color: var(--soft);
 }
-.empty { color: var(--muted); padding: 40px 0; text-align: center; }
 .detail { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 20px; }
 @media (max-width: 760px) { .detail { grid-template-columns: 1fr; } }
 .stage {

@@ -711,6 +711,8 @@
     =/  back=@t  (~(gut by form) 'back' '/grubbery/pail')
     =?  back  !(starts:pl back '/grubbery/pail')  '/grubbery/pail'
     ?:  (~(has by form) 'dir')
+      ::  the top has no default: only an item or a collection is shared
+      ?:  =('' (~(got by form) 'dir'))  (give (plain 400 'The top has no default'))
       ;<  conf=json  bind:m  read-config
       ;<  ~  bind:m  (write-config (set-dir-open conf (~(got by form) 'dir') open))
       (redirect back)
@@ -1029,11 +1031,13 @@
   |=  conf=json
   ^-  (list @t)
   (~(dug jo:json-utils conf) /open (ar:dejs:format so:dejs:format) ~)
-::  +dir-open: do new items in this collection start public?
+::  +dir-open: do new items in this collection start public? never at
+::  the top, even if an older config says so.
 ::
 ++  dir-open
   |=  [conf=json dir=path]
   ^-  ?
+  ?~  dir  |
   =/  want=@t  (rap 3 (join '/' dir))
   (lien (open-dirs conf) |=(d=@t =(d want)))
 ::  +set-dir-open: config with a collection's default set
