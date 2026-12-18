@@ -776,7 +776,7 @@
   ::  step, so frames from a stale socket would replay on every new one
   ?+  in  [%wait ~]
       ~  [%wait ~]
-      [~ %veto *]  [%fail (veto-error:io dart.u.in)]
+      [~ %veto *]  [%fail ~[leaf+"vetoed on wire {(spud wire.u.in)}"]]
       [~ %poke * *]
     ?:  =([/ %json] p.sage.u.in)  [%done [%cmd !<(json q.sage.u.in)]]
     ?:  =([/ %ws-closed] p.sage.u.in)
