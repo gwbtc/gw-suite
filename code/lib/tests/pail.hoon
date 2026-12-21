@@ -33,6 +33,15 @@
     (expect-eq:test !>('/pail/Photos/My%20Cat%20%281%29.jpg') !>((object-url:pl ~['Photos' 'My Cat (1).jpg'])))
     (expect-eq:test !>('/pail/a%20b/C.txt') !>((key-path:pl 'a b/C.txt')))
   ==
+::
+++  test-url-decode
+  |.  ;:  weld
+    (expect-eq:test !>('Café 日本') !>((url-decode:pl 'Caf%C3%A9%20%E6%97%a5%E6%9C%AC')))
+    (expect-eq:test !>('a\0ab') !>((url-decode:pl 'a%0Ab')))
+    (expect-eq:test !>('100% ~41') !>((url-decode:pl '100%25%20~41')))
+    (expect-eq:test !>('50%') !>((url-decode:pl '50%')))
+    (expect-eq:test !>('/pail/Caf%C3%A9') !>((key-path:pl (url-decode:pl 'Caf%C3%A9'))))
+  ==
 ::  only an exact pdf type goes without the sandbox
 ::
 ++  test-kind

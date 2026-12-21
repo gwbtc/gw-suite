@@ -99,11 +99,18 @@
 ++  de-name
   |=  nam=@ta
   ^-  @t
-  =/  cs=(list @)  (rip 3 nam)
+  (unescape nam '~')
+::  +unescape: a cord with each .esc and two hex digits turned back into
+::  the byte they spell. an .esc without its digits stands for itself.
+::
+++  unescape
+  |=  [txt=@t esc=@]
+  ^-  @t
+  =/  cs=(list @)  (rip 3 txt)
   =|  out=(list @)
   |-  ^-  @t
   ?~  cs  (rep 3 (flop out))
-  ?.  ?&  =('~' i.cs)
+  ?.  ?&  =(esc i.cs)
           ?=([@ @ *] t.cs)
           ?=(^ (hex-val i.t.cs))
           ?=(^ (hex-val i.t.t.cs))
@@ -306,14 +313,13 @@
   |=  txt=@t
   ^-  @t
   (crip (en-urlt:html (trip txt)))
-::  +url-decode: percent-decoded, or as it came when it does not decode
+::  +url-decode: percent-decoded. +de-urlt:html refuses an escape whose
+::  first digit is 0 or a capital, so any name outside ascii.
 ::
 ++  url-decode
   |=  txt=@t
   ^-  @t
-  =/  got=(unit tape)  (de-urlt:html (trip txt))
-  ?~  got  txt
-  (crip u.got)
+  (unescape txt '%')
 ::
 ::  requests
 ::

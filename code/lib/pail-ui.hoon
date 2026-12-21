@@ -377,13 +377,21 @@
   |=  names=path
   ^-  @t
   ?~  names  '/grubbery/pail'
-  (cat 3 '/grubbery/pail/in' (rap 3 (turn names |=(n=@ta (cat 3 '/' n)))))
+  (cat 3 '/grubbery/pail/in' (url-path names))
 ::  +item-url: an item's page
 ::
 ++  item-url
   |=  names=path
   ^-  @t
-  (cat 3 '/grubbery/pail/item' (rap 3 (turn names |=(n=@ta (cat 3 '/' n)))))
+  (cat 3 '/grubbery/pail/item' (url-path names))
+::  +url-path: names as a url spells them: percent-encoded, like the same
+::  file's url under /pail. a grub name is a knot, which has no capitals,
+::  so its own spelling of Cat.jpg is ~43at.jpg.
+::
+++  url-path
+  |=  names=path
+  ^-  @t
+  (rap 3 (turn names |=(n=@ta (cat 3 '/' (aws-encode:pl (de-name:pl n))))))
 ::  +dir-key: the S3 prefix of a collection, ending in /, or '' at the top
 ::
 ++  dir-key

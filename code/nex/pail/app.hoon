@@ -633,18 +633,16 @@
       ?~  rest  ~
       ?.  =('' (rear rest))  rest
       (snip `(list @t)`rest)
-    ?.  (levy tidy (sane %ta))  (give (plain 404 'Not found'))
-    =/  names=path  (turn tidy |=(s=@t ^-(@ta ^-(@ s))))
     ?:  =('GET' method)
-      ?+  names  (give (plain 404 'Not found'))
+      ?+  tidy  (give (plain 404 'Not found'))
         ~              (browse ~)
-        [%in *]        (browse t.names)
-        [%item ^]      (item t.names)
+        [%in *]        (browse (key-names:pl t.tidy))
+        [%item ^]      (item (key-names:pl t.tidy))
         [%settings ~]  settings
       ==
     ?.  =('POST' method)  (give (plain 405 'Method not allowed'))
     =/  form=(map @t @t)  (malt (parse-body:kv:html-utils body.request.req))
-    ?+  names  (give (plain 404 'Not found'))
+    ?+  tidy  (give (plain 404 'Not found'))
       [%share ~]     (share form)
       [%key ~]       (key-action form)
       [%settings ~]  (save-settings form)

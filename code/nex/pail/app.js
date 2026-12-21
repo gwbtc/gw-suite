@@ -4,7 +4,8 @@
 
 const MAX = 8 * 1024 * 1024
 const $ = id => document.getElementById(id)
-const url = key => '/pail/' + key.split('/').map(encodeURIComponent).join('/')
+const spell = key => key.split('/').map(encodeURIComponent).join('/')
+const url = key => '/pail/' + spell(key)
 const s3 = (key, init = {}) => fetch(url(key), { credentials: 'same-origin', ...init })
 const say = text => { const s = $('status'); if (s) s.textContent = text }
 
@@ -178,9 +179,5 @@ document.addEventListener('submit', async e => {
   if (f.id !== 'move') return
   e.preventDefault()
   const to = await move(f.dataset.key, $('move-to').value)
-  if (to) location.href = '/grubbery/pail/item/' + to.split('/').map(seg =>
-    [...new TextEncoder().encode(seg)].map(b => {
-      const c = String.fromCharCode(b)
-      return /[a-z0-9._-]/.test(c) ? c : '~' + b.toString(16).padStart(2, '0')
-    }).join('')).join('/')
+  if (to) location.href = '/grubbery/pail/item/' + spell(to)
 })
