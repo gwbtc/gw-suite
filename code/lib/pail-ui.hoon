@@ -127,10 +127,10 @@
           |=  =shot
           ^-  manx
           ?-    -.shot
-              %&  (preview p.shot %thumb)
+              %&  (preview p.shot |)
               %|
             ;div.shots
-              ;*  (turn p.shot |=(=item (preview item %tiny)))
+              ;*  (turn p.shot |=(=item (preview item |)))
             ==
           ==
     ==
@@ -148,7 +148,7 @@
   =/  src=tape  (trip (key-path:pl key.item))
   ;div.card.item(draggable "true", data-key (trip key.item))
     ;a.thumb(href (trip (item-url names.item)))
-      ;+  (preview item %thumb)
+      ;+  (preview item |)
     ==
     ;div.label
       ;span.name(title name): {name}
@@ -169,12 +169,12 @@
     ==
   ==
 ::  +preview: an item as a picture, a player, its first lines, or a badge
-::  of its type. %full is the detail page's, with controls. app.js turns
-::  a pdf's badge into its first page, but not at %tiny, where one tile
-::  could start sixteen pdf viewers.
+::  of its type. .big is the detail page's, with controls. app.js turns a
+::  pdf's badge into a picture of its first page, or when .big into the
+::  browser's viewer.
 ::
 ++  preview
-  |=  [=item size=?(%full %thumb %tiny)]
+  |=  [=item big=?]
   ^-  manx
   =/  src=tape  (trip (key-path:pl key.item))
   ?-    (kind:pl type.item)
@@ -182,22 +182,22 @@
     ;img(src src, loading "lazy", alt "");
   ::
       %video
-    ?:  ?=(%full size)
+    ?:  big
       ;video(src src, controls "", preload "metadata");
     ;video(src src, muted "", preload "metadata");
   ::
       %audio
-    ?:  ?=(%full size)
+    ?:  big
       ;audio(src src, controls "");
     ;span.badge: audio
   ::
       %pdf
-    ?.  ?=(%thumb size)
-      ;span.badge: pdf
+    ?:  big
+      ;span.badge(data-view src): pdf
     ;span.badge(data-pdf src): pdf
   ::
       %other
-    ?:  |(?=(%full size) ?=(~ top.item))
+    ?:  |(big ?=(~ top.item))
       ;span.badge: {(badge item)}
     ;pre.text(aria-hidden "true"): {(trip u.top.item)}
   ==
@@ -213,7 +213,7 @@
   %^  document  name  here
   :~  ;section.detail
         ;div.stage
-          ;+  (preview item %full)
+          ;+  (preview item &)
         ==
         ;div.facts
           ;h1: {name}

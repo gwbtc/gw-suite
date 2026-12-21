@@ -17,6 +17,7 @@
 ::    keys/<id>.json          one access key each: secret, prefix, rights
 ::    config.json             region, and which collections start public
 ::    app.css, app.js         the web app's style and behaviour
+::    pdf.js, pdf-worker.js   mozilla's pdf.js, which draws a pdf's thumbnail
 ::    icon.svg                the tile icon
 ::    web.sig                 binds /pail, opening its subtree to the
 ::                            objects, and /grubbery/pail
@@ -32,6 +33,8 @@
 ::
 /&  app-css    ./app.css    ::  the web app's style
 /&  app-js     ./app.js     ::  uploads, deletes, moves, copying links
+/&  pdf-js     ./pdf.js     ::  pdf.js, loaded by a page that lists a pdf
+/&  pdf-work   ./pdf-worker.js  ::  the half of pdf.js that parses
 /&  icon-svg   ./icon.svg   ::  the tile icon
 /&  weir-mime  ./weir.json  ::  the roads it asks for, and why
 /&  link-mime  ./link.json  ::  the name it answers to, for /sys/link
@@ -57,6 +60,8 @@
           [%fall %& [/ %'config.json'] [[/ %json] default-config:pl]]
           [%over %& [/ %'app.css'] [[/ %mime] app-css]]
           [%over %& [/ %'app.js'] [[/ %mime] app-js]]
+          [%over %& [/ %'pdf.js'] [[/ %mime] pdf-js]]
+          [%over %& [/ %'pdf-worker.js'] [[/ %mime] pdf-work]]
           [%over %& [/ %'icon.svg'] [[/ %mime] icon-svg]]
           [%over %& [/ %'web.sig'] [[/ %sig] ~]]                  ::  both bindings
           [%fall %| /requests empty-dir:loader]                   ::  one fiber per request
@@ -96,7 +101,7 @@
       ::  the assets publish themselves under the app's route; they sit
       ::  beside web.sig, so the kernel lets them
       ::
-          [~ ?(%'app.css' %'app.js' %'icon.svg')]
+          [~ ?(%'app.css' %'app.js' %'pdf.js' %'pdf-worker.js' %'icon.svg')]
         ;<  =mime  bind:m  (get-state-as:io ,mime)
         ;<  ~  bind:m
           %+  set-response-self:io

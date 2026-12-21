@@ -41,18 +41,56 @@ async function move(key, dir) {
   return to
 }
 
-// a pdf's thumbnail is its first page in the browser's own viewer. a
-// browser without one would download the file, so there the badge stays.
-if (navigator.pdfViewerEnabled) for (const badge of document.querySelectorAll('[data-pdf]')) {
-  const page = document.createElement('div')
+// an item's page shows a pdf in the browser's own viewer. a browser
+// without one would download the file, so there the badge stays.
+const viewed = document.querySelector('[data-view]')
+if (viewed && navigator.pdfViewerEnabled) {
   const view = document.createElement('iframe')
-  page.className = 'pdf'
-  view.loading = 'lazy'
-  view.tabIndex = -1
-  view.title = 'First page'
-  view.src = badge.dataset.pdf + '#toolbar=0&navpanes=0&scrollbar=0&view=FitH'
-  page.append(view)
-  badge.replaceWith(page)
+  view.className = 'pdf'
+  view.title = 'Document'
+  view.src = viewed.dataset.view + '#navpanes=0'
+  viewed.replaceWith(view)
+}
+
+// a pdf's thumbnail is its first page, drawn by pdf.js at the size of its
+// square. one is drawn at a time, once it nears the window. the badge
+// stays on a pdf that will not draw: locked, damaged or not a pdf.
+const pdfs = document.querySelectorAll('[data-pdf]')
+let library = null
+const loadLibrary = async () => {
+  const pdf = await import('/grubbery/pail/pdf.js')
+  pdf.GlobalWorkerOptions.workerSrc = '/grubbery/pail/pdf-worker.js'
+  return { pdf, worker: new pdf.PDFWorker() }
+}
+async function drawPdf(badge) {
+  library ??= loadLibrary()
+  const { pdf, worker } = await library
+  const box = badge.parentElement
+  // four cells share a square, unless this one has it alone
+  const side = box.clientWidth / (box.childElementCount > 1 ? 2 : 1) * devicePixelRatio
+  const task = pdf.getDocument({ url: badge.dataset.pdf, worker })
+  try {
+    const page = await (await task.promise).getPage(1)
+    const { width, height } = page.getViewport({ scale: 1 })
+    const viewport = page.getViewport({ scale: side / Math.min(width, height) })
+    const canvas = document.createElement('canvas')
+    canvas.className = 'page'
+    canvas.width = Math.ceil(viewport.width)
+    canvas.height = Math.ceil(viewport.height)
+    await page.render({ canvas, viewport }).promise
+    badge.replaceWith(canvas)
+  } finally { task.destroy() }
+}
+if (pdfs.length) {
+  let last = Promise.resolve()
+  const near = new IntersectionObserver(seen => {
+    for (const { isIntersecting, target } of seen) {
+      if (!isIntersecting) continue
+      near.unobserve(target)
+      last = last.then(() => drawPdf(target)).catch(err => console.warn('no thumbnail', target.dataset.pdf, err))
+    }
+  }, { rootMargin: '300px' })
+  for (const badge of pdfs) near.observe(badge)
 }
 
 // dropping files on a collection tile or a breadcrumb uploads them into

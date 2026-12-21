@@ -87,15 +87,8 @@ form.share { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   font: 4.4cqw/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .shots > .text:not(:only-child) { padding: 3cqw 3cqw 0; font-size: 2.2cqw; }
-/* the first page of a pdf. browsers will not draw one this small, so the
-   viewer is four times the size and scaled down, and set out by the
-   margin the viewer puts round a page. clicks go to the card */
-.pdf { width: 100%; height: 100%; min-width: 0; overflow: hidden; }
-.pdf iframe {
-  width: calc(400% + 12px); height: calc(400% + 12px); margin: -1.5px 0 0 -1.5px; transform: scale(.25); transform-origin: 0 0;
-  border: 0; pointer-events: none;
-}
-.collection .shots:empty::after { content: ""; }
+/* the first page of a pdf, from its top */
+.page { width: 100%; height: 100%; min-width: 0; object-fit: cover; object-position: top; }
 .label { padding: 7px 10px; display: flex; flex-direction: column; min-width: 0; }
 .label .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .actions {
@@ -118,6 +111,11 @@ form.share { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   align-items: center; justify-content: center; overflow: hidden;
 }
 .stage img, .stage video { max-width: 100%; max-height: 78vh; }
+/* a pdf's viewer reaches the foot of the window, and stays tall when the
+   facts drop below it on a narrow one */
+main:has(.pdf) { padding-bottom: 20px; }
+main:has(.pdf) .detail { flex: 1; }
+.stage .pdf { width: 100%; min-height: 78vh; align-self: stretch; border: 0; }
 .stage .badge { font-size: 40px; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin-top: 10px; }
 dt { color: var(--muted); }
