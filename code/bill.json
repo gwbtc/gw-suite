@@ -3,5 +3,6 @@
   "nostr": "/nostr/app",
   "esplora": "/esplora/app",
   "spv": "/spv/app",
-  "paste": "/paste/app"
+  "paste": "/paste/app",
+  "pail": "/pail/app"
 }

@@ -1,0 +1,137 @@
+/* pail: the web app. the suite's house style, with its palette in
+   variables so dark mode is one override. */
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9; --panel: #ffffff; --fg: #1f2328; --muted: #79808a; --soft: #57606a;
+  --line: #e4e7eb; --rule: #eef0f2; --chip: #f0f2f4; --input: #d5d9de;
+  --accent: #2b3a35; --accent-fg: #ffffff; --link: #0b62c4;
+  --good-fg: #0f6b57; --bad-fg: #a40e26; --bad-line: #f1b8bd;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111417; --panel: #181c20; --fg: #e6e8eb; --muted: #8b949e; --soft: #a5aeb8;
+    --line: #2c3238; --rule: #23282d; --chip: #20262b; --input: #3a4148;
+    --accent: #dfe8e3; --accent-fg: #15181c; --link: #6cb0ff;
+    --good-fg: #7fd8bf; --bad-fg: #ff9aa6; --bad-line: #5a232b;
+  }
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: Inter, -apple-system, sans-serif; font-size: 13px; line-height: 1.5;
+  background: var(--bg); color: var(--fg); -webkit-font-smoothing: antialiased;
+}
+a { color: var(--link); }
+header {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 20px; max-width: 1180px; margin: 0 auto;
+}
+nav.crumbs { display: flex; flex-wrap: wrap; gap: 6px; font-size: 15px; font-weight: 600; }
+nav.crumbs a { color: var(--fg); text-decoration: none; padding: 1px 6px; border-radius: 6px; }
+nav.crumbs a + a::before { content: "/"; color: var(--muted); margin-right: 8px; font-weight: 400; }
+nav.crumbs a:hover, .over { background: var(--chip); }
+main { padding: 0 20px 40px; display: flex; flex-direction: column; gap: 14px; max-width: 1180px; margin: 0 auto; }
+h1 { font-size: 17px; font-weight: 650; word-break: break-all; }
+h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 6px; }
+.muted { color: var(--muted); font-size: 12px; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
+button, a.button, label.button {
+  font: inherit; font-size: 12px; padding: 5px 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--input); background: var(--panel); color: var(--fg);
+  text-decoration: none; display: inline-block; white-space: nowrap;
+}
+button:hover, a.button:hover, label.button:hover { background: var(--chip); }
+.small { padding: 2px 9px; font-size: 11.5px; }
+.danger { color: var(--bad-fg); border-color: var(--bad-line); }
+input, select {
+  font: inherit; font-size: 12px; background: var(--panel); color: var(--fg);
+  border: 1px solid var(--input); border-radius: 6px; padding: 4px 8px;
+}
+.bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.bar:empty { display: none; }
+/* the page below the header takes dropped files, so it fills the window */
+body { min-height: 100vh; display: flex; flex-direction: column; }
+header { width: 100%; }
+main { flex: 1; width: 100%; }
+body.dragging main { background: var(--rule); border-radius: 8px; }
+/* the pick card: an item card's size (a square plus a two-line label)
+   with a dashed edge; the spacer sets its height when it sits alone */
+.card.drop { display: grid; place-items: center; background: transparent; border: 1px dashed var(--input); }
+.card.drop::before { content: ""; grid-area: 1 / 1; width: 100%; padding-bottom: calc(100% + 51.5px); }
+/* its two buttons sit with equal space above, between and below */
+.drop .picks {
+  grid-area: 1 / 1; align-self: stretch; display: flex; flex-direction: column;
+  align-items: center; justify-content: space-evenly;
+}
+body.dragging .card.drop { border-color: var(--link); }
+.drop input[type=file] { display: none; }
+form.share { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+  display: flex; flex-direction: column; color: var(--fg); text-decoration: none; position: relative;
+}
+.card .open { display: flex; flex-direction: column; min-width: 0; color: inherit; text-decoration: none; }
+.card.over { outline: 2px solid var(--link); }
+.thumb, .shots { container-type: inline-size; aspect-ratio: 1; background: var(--chip); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.thumb { text-decoration: none; }
+.thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; }
+.shots { display: grid; grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); gap: 2px; }
+.shots img, .shots video { width: 100%; height: 100%; object-fit: cover; }
+.shots > :only-child { grid-area: 1 / 1 / 3 / 3; }
+/* a collection inside a collection: the same four cells, one cell big */
+.shots .shots { width: 100%; height: 100%; gap: 1px; }
+/* the top of a text file. sizes are shares of the square it sits in, so
+   it shows the same lines at every depth */
+.text {
+  width: 100%; height: 100%; min-width: 0; overflow: hidden; padding: 6cqw 6cqw 0;
+  background: var(--panel); color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 4.4cqw/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.shots > .text:not(:only-child) { padding: 3cqw 3cqw 0; font-size: 2.2cqw; }
+/* the first page of a pdf, from its top */
+.page { width: 100%; height: 100%; min-width: 0; object-fit: cover; object-position: top; }
+.label { padding: 7px 10px; display: flex; flex-direction: column; min-width: 0; }
+.label .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actions {
+  position: absolute; z-index: 1; top: 6px; right: 6px; display: none; gap: 4px;
+}
+.card:hover .actions, .card:focus-within .actions { display: flex; }
+.actions button, .actions a.button { background: var(--panel); }
+.actions .icon { width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.actions .icon svg { width: 12px; height: 12px; }
+.badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase;
+  font-size: 18px; font-weight: 600; color: var(--soft);
+}
+.shots .badge { place-self: center; max-width: 100%; overflow: hidden; }
+.shots > .badge:not(:only-child) { font-size: 9cqw; }
+.detail { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 20px; }
+@media (max-width: 760px) { .detail { grid-template-columns: 1fr; } }
+.stage {
+  background: var(--chip); border-radius: 8px; min-height: 320px; display: flex;
+  align-items: center; justify-content: center; overflow: hidden;
+}
+.stage img, .stage video { max-width: 100%; max-height: 78vh; }
+/* a pdf's viewer reaches the foot of the window, and stays tall when the
+   facts drop below it on a narrow one */
+main:has(.pdf) { padding-bottom: 20px; }
+main:has(.pdf) .detail { flex: 1; }
+.stage .pdf { width: 100%; min-height: 78vh; align-self: stretch; border: 0; }
+.stage .badge { font-size: 40px; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin-top: 10px; }
+dt { color: var(--muted); }
+.links { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.buttons { display: flex; gap: 8px; margin-top: 18px; }
+#move { display: flex; gap: 6px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px 18px; }
+.panel h2 { margin-top: 0; }
+.creds { grid-template-columns: 140px 1fr; align-items: center; }
+.creds dd { display: flex; gap: 8px; align-items: center; }
+form.inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+form.add { margin-top: 12px; }
+form.add input[name=prefix] { min-width: 260px; }
+table { border-collapse: collapse; width: 100%; margin-top: 8px; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+th { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+details summary { cursor: pointer; color: var(--link); }
+.copied { color: var(--good-fg) !important; }

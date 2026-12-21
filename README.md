@@ -26,10 +26,17 @@ kernel's. Content addressing means the shared copies cost nothing.
 
 ## Third-party code
 
-The suite vendors one piece of third-party JavaScript. Its license notice
-travels in the file's own banner; it is recorded here too so a reader finds it:
+The suite vendors two pieces of third-party JavaScript. Each license notice
+travels in the file's own banner; they are recorded here too so a reader
+finds them:
 
     qrcode.min.js   QRCode for JavaScript, davidshimjs/qrcodejs
                     https://github.com/davidshimjs/qrcodejs
                     MIT License, Copyright (c) 2012 davidshimjs
                     served by the wallet nexus at /qrcode.min.js
+
+    pdf.js          PDF.js 6.5.438, the legacy minified build of pdfjs-dist
+    pdf-worker.js   https://github.com/mozilla/pdf.js
+                    Apache License 2.0, Copyright 2024 Mozilla Foundation
+                    served by the pail nexus at /grubbery/pail/pdf.js and
+                    /grubbery/pail/pdf-worker.js
