@@ -31,10 +31,10 @@
       'eu-west-1'  'eu-west-2'  'eu-central-1'
       'ap-southeast-1'  'ap-northeast-1'
   ==
-::  +document: a page of the app around .body
+::  +document: a page of the app: its header .bar, then .body
 ::
 ++  document
-  |=  [title=tape here=path body=marl]
+  |=  [title=tape bar=marl body=marl]
   ^-  @t
   %-  crip
   %+  weld  "<!doctype html>"
@@ -49,16 +49,36 @@
     ==
     ;body
       ;header
-        ;nav.crumbs
-          ;*  (crumbs here)
-        ==
-        ;a.button(href "/grubbery/pail/settings"): Settings
+        ;*  bar
       ==
       ;main
         ;*  body
       ==
       ;script(src "/grubbery/pail/app.js");
     ==
+  ==
+::  +owner-bar: the owner's header: where this is, and the settings
+::
+++  owner-bar
+  |=  here=path
+  ^-  marl
+  :~  ;nav.crumbs
+        ;*  (crumbs here)
+      ==
+      ;a.button(href "/grubbery/pail/settings"): Settings
+  ==
+::  +guest-bar: a guest's header: .up is the public collections on the way
+::  down to this page, and the page itself
+::
+++  guest-bar
+  |=  up=(list path)
+  ^-  marl
+  :_  ~
+  ;nav.crumbs
+    ;*  %+  turn  up
+        |=  at=path
+        ^-  manx
+        ;a(href (trip (in-url at))): {(trip (de-name:pl (rear at)))}
   ==
 ::  +crumbs: Pail, then each collection down to .here. each is a drop
 ::  target, so an item can be moved up.
@@ -84,7 +104,7 @@
   ^-  @t
   =/  key=tape  (trip (dir-key here))
   =/  title=tape  ?~(here "Pail" (dir-name here))
-  %^  document  title  here
+  %^  document  title  (owner-bar here)
   :~  ;section.bar
         ;*  ?~(here ~ [(default-form open here) ~])
       ==
@@ -103,6 +123,23 @@
         ;*  (turn items item-card)
       ==
   ==
+::  +guest: a public collection as anyone with its link sees it. .tiles and
+::  .items hold only what is public. the page takes no uploads, and each
+::  item opens as the file itself.
+::
+++  guest
+  |=  [up=(list path) tiles=(list tile) items=(list item)]
+  ^-  @t
+  %^    document
+      (trip (de-name:pl (rear (rear up))))
+    (guest-bar up)
+  :_  ~
+  ?:  &(=(~ tiles) =(~ items))
+    ;p.muted: Nothing here is public yet.
+  ;div.grid
+    ;*  (turn tiles guest-tile)
+    ;*  (turn items guest-card)
+  ==
 ::  +default-form: whether new items in a collection start public, with
 ::  a button that flips it
 ::
@@ -113,15 +150,40 @@
     ;input(type "hidden", name "dir", value (trip (rap 3 (join '/' here))));
     ;input(type "hidden", name "back", value (trip (in-url here)));
     ;input(type "hidden", name "open", value ?:(open "0" "1"));
-    ;span.muted: {?:(open "New items here are public." "New items here are private.")}
+    ;span.muted: {?:(open "New items here are public, and anyone with the link can see this page." "New items here are private.")}
     ;button.small(type "submit"): {?:(open "Make private" "Make public")}
   ==
-::  +tile-card: a collection, showing what is in it and a count
+::  +tile-card: a collection with its actions, which sit beside the link, as
+::  a link may not hold a button
 ::
 ++  tile-card
   |=  =tile
   ^-  manx
-  ;a.card.collection(href (trip (in-url names.tile)), data-dir (trip (dir-key names.tile)))
+  =/  key=tape  (trip (dir-key names.tile))
+  ;div.card.collection(data-dir key)
+    ;+  (tile-face tile)
+    ;div.actions
+      ;*  ?.  open.tile  ~
+          [(copy-icon (trip (in-url names.tile))) ~]
+      ;button.icon.danger(type "button", data-delete key, title "Delete", aria-label "Delete")
+        ;+  (make:fi 'trash-2')
+      ==
+    ==
+  ==
+::  +guest-tile: a public collection inside the one a guest is looking at
+::
+++  guest-tile
+  |=  =tile
+  ^-  manx
+  ;div.card.collection
+    ;+  (tile-face tile)
+  ==
+::  +tile-face: a collection's picture, name and count, linked to its page
+::
+++  tile-face
+  |=  =tile
+  ^-  manx
+  ;a.open(href (trip (in-url names.tile)))
     ;div.shots
       ;*  %+  turn  shots.tile
           |=  =shot
@@ -144,29 +206,62 @@
 ++  item-card
   |=  =item
   ^-  manx
-  =/  name=tape  (trip (de-name:pl (rear names.item)))
-  =/  src=tape  (trip (key-path:pl key.item))
   ;div.card.item(draggable "true", data-key (trip key.item))
     ;a.thumb(href (trip (item-url names.item)))
       ;+  (preview item |)
     ==
-    ;div.label
-      ;span.name(title name): {name}
-      ;span.muted: {(size-text size.item)}
-    ==
+    ;+  (item-label item)
     ;div.actions
       ;*  ?.  open.item  ~
-          :_  ~
-          ;button.icon(type "button", data-copy src, title "Copy link", aria-label "Copy link")
-            ;+  (make:fi 'link')
-          ==
-      ;a.button.icon(href src, download name, title "Download", aria-label "Download")
-        ;+  (make:fi 'download')
-      ==
+          [(copy-icon (trip (key-path:pl key.item))) ~]
+      ;+  (download-icon item)
       ;button.icon.danger(type "button", data-delete (trip key.item), title "Delete", aria-label "Delete")
         ;+  (make:fi 'trash-2')
       ==
     ==
+  ==
+::  +guest-card: one public item as a guest sees it
+::
+++  guest-card
+  |=  =item
+  ^-  manx
+  =/  src=tape  (trip (key-path:pl key.item))
+  ;div.card.item
+    ;a.thumb(href src)
+      ;+  (preview item |)
+    ==
+    ;+  (item-label item)
+    ;div.actions
+      ;+  (copy-icon src)
+      ;+  (download-icon item)
+    ==
+  ==
+::  +item-label: an item's name and size, under its picture
+::
+++  item-label
+  |=  =item
+  ^-  manx
+  =/  name=tape  (trip (de-name:pl (rear names.item)))
+  ;div.label
+    ;span.name(title name): {name}
+    ;span.muted: {(size-text size.item)}
+  ==
+::  +copy-icon: a button that copies a link
+::
+++  copy-icon
+  |=  url=tape
+  ^-  manx
+  ;button.icon(type "button", data-copy url, title "Copy link", aria-label "Copy link")
+    ;+  (make:fi 'link')
+  ==
+::  +download-icon: a link that saves an item under its own name
+::
+++  download-icon
+  |=  =item
+  ^-  manx
+  =/  name=tape  (trip (de-name:pl (rear names.item)))
+  ;a.button.icon(href (trip (key-path:pl key.item)), download name, title "Download", aria-label "Download")
+    ;+  (make:fi 'download')
   ==
 ::  +preview: an item as a picture, a player, its first lines, or a badge
 ::  of its type. .big is the detail page's, with controls. app.js turns a
@@ -210,7 +305,7 @@
   =/  name=tape  (trip (de-name:pl (rear names.item)))
   =/  src=tape  (trip (key-path:pl key.item))
   =/  here=path  (snip names.item)
-  %^  document  name  here
+  %^  document  name  (owner-bar here)
   :~  ;section.detail
         ;div.stage
           ;+  (preview item &)
@@ -284,7 +379,7 @@
 ++  settings
   |=  [origin=@t region=@t keys=(list access:pl)]
   ^-  @t
-  %^  document  "Pail settings"  ~
+  %^  document  "Pail settings"  (owner-bar ~)
   :~  ;section.panel
         ;h2: Connect an S3 client
         ;p.muted: Use path-style addressing: forcePathStyle in the AWS SDKs, --s3-force-path-style in rclone.

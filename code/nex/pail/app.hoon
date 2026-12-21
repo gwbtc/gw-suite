@@ -617,22 +617,25 @@
   ::
   ::  the web app
   ::
-  ::  +app: a request to the web app. it is the owner's alone; a guest
-  ::  asking for a page is sent to log in.
+  ::  +app: a request to the web app. a guest may see the page of a public
+  ::  collection, and is sent to log in for any other.
   ::
   ++  app
     |=  rest=(list @t)
     =/  m  (fiber:fiber:nexus ,~)
     ^-  form:m
     =/  method=@t  method.request.req
-    ?.  owner
-      ?.  =('GET' method)  (give (plain 403 'Forbidden'))
-      =/  back=@t  (crip (en-urlt:html (trip url.request.req)))
-      (give [[307 ['location' (cat 3 '/~/login?redirect=' back)]~] ~])
     =/  tidy=(list @t)
       ?~  rest  ~
       ?.  =('' (rear rest))  rest
       (snip `(list @t)`rest)
+    ?.  owner
+      ?.  =('GET' method)  (give (plain 403 'Forbidden'))
+      ;<  conf=json  bind:m  read-config
+      ?:  &(?=([%in ^] tidy) (dir-open conf (key-names:pl t.tidy)))
+        (browse (key-names:pl t.tidy))
+      =/  back=@t  (crip (en-urlt:html (trip url.request.req)))
+      (give [[307 ['location' (cat 3 '/~/login?redirect=' back)]~] ~])
     ?:  =('GET' method)
       ?+  tidy  (give (plain 404 'Not found'))
         ~              (browse ~)
@@ -643,11 +646,12 @@
     ?.  =('POST' method)  (give (plain 405 'Method not allowed'))
     =/  form=(map @t @t)  (malt (parse-body:kv:html-utils body.request.req))
     ?+  tidy  (give (plain 404 'Not found'))
+      [%delete ^]    (delete-dir (key-names:pl t.tidy))
       [%share ~]     (share form)
       [%key ~]       (key-action form)
       [%settings ~]  (save-settings form)
     ==
-  ::  +browse: one collection's page
+  ::  +browse: one collection's page. a guest's holds only what is public.
   ::
   ++  browse
     |=  dir=path
@@ -656,12 +660,16 @@
     ;<  =view:nexus  bind:m  (peek:io (road [%| (weld /objects dir)]) ~)
     ?.  ?=([%ball *] view)  (give (plain 404 'No collection here'))
     ;<  conf=json  bind:m  read-config
+    =/  =ball:tarball  ?:(owner ball.view (public ball.view dir conf))
+    =/  subs=(list tile:ui)  (tiles ball wave.view dir conf)
+    =/  own=(list item:ui)  (items ball wave.view dir)
     %-  give-page
-    %:  browse:ui  dir
-      (tiles ball.view wave.view dir conf)
-      (items ball.view wave.view dir)
-      (dir-open conf dir)
-    ==
+    ?:  owner  (browse:ui dir subs own (dir-open conf dir))
+    %^    guest:ui
+        %+  skim  (turn (gulf 1 (lent dir)) |=(n=@ud `path`(scag n dir)))
+        |=(at=path (dir-open conf at))
+      subs
+    own
   ::  +item: one item's page
   ::
   ++  item
@@ -725,6 +733,22 @@
     ?~  obj  (give (plain 404 'No such item'))
     ;<  ~  bind:m  (write-object segs.u.got obj.u.obj(open open))
     (redirect back)
+  ::  +delete-dir: delete a collection and everything in it, which S3 can
+  ::  only do a key at a time. the cull clears its items' public pages. a
+  ::  new collection of the same name starts private.
+  ::
+  ++  delete-dir
+    |=  dir=path
+    =/  m  (fiber:fiber:nexus ,~)
+    ^-  form:m
+    =/  fold=road:tarball  (road [%| (weld /objects dir)])
+    ;<  =view:nexus  bind:m  (peek-shallow:io fold ~)
+    ?.  ?=([%ball *] view)  (give (plain 404 'No collection here'))
+    ;<  ~  bind:m  (cull:io fold)
+    ;<  ~  bind:m  (prune (snip dir))
+    ;<  conf=json  bind:m  read-config
+    ;<  ~  bind:m  (write-config (forget-dir conf (rap 3 (join '/' dir))))
+    (give [[204 ~] ~])
   ::  +key-action: make an access key, or revoke one
   ::
   ++  key-action
@@ -1024,6 +1048,34 @@
       (add (lent (items kid kid-wave names)) ~(wyt by dir.kid))
     (shots kid kid-wave names)
   (dir-open conf names)
+::  +public: a ball of /objects with only its open items and its public
+::  collections, at every depth. a public collection inside a private one
+::  goes with it.
+::
+++  public
+  |=  [=ball:tarball at=path conf=json]
+  ^-  ball:tarball
+  %=    ball
+      fil
+    ?~  fil.ball  ~
+    %=    fil.ball
+        contents.u
+      %-  malt
+      %+  skim  ~(tap by contents.u.fil.ball)
+      |=  [name=@ta =sang:tarball gain=? bang=(unit tang)]
+      =/  obj=(unit object:pl)  (as-object sang)
+      ?~(obj | open.u.obj)
+    ==
+  ::
+      dir
+    %-  malt
+    %+  murn  ~(tap by dir.ball)
+    |=  [name=@ta kid=ball:tarball]
+    ^-  (unit [@ta ball:tarball])
+    =/  names=path  (snoc at name)
+    ?.  (dir-open conf names)  ~
+    `[name (public kid names conf)]
+  ==
 ::  +dirs-of: every directory in a ball, as names
 ::
 ++  dirs-of
@@ -1107,6 +1159,21 @@
   ^-  json
   =/  dirs=(list @t)  (skip (open-dirs conf) |=(d=@t =(d dir)))
   =?  dirs  open  [dir dirs]
+  (put-open-dirs conf dirs)
+::  +forget-dir: config without the defaults of a collection and of those
+::  inside it
+::
+++  forget-dir
+  |=  [conf=json dir=@t]
+  ^-  json
+  %+  put-open-dirs  conf
+  %+  skip  (open-dirs conf)
+  |=(d=@t |(=(d dir) (starts:pl d (cat 3 dir '/'))))
+::  +put-open-dirs: config with this list of collections that start public
+::
+++  put-open-dirs
+  |=  [conf=json dirs=(list @t)]
+  ^-  json
   %-  pairs:enjs:format
   :~  ['region' s+(region conf)]
       ['open' a+(turn dirs |=(d=@t s+d))]

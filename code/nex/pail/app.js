@@ -75,11 +75,17 @@ async function drawPdf(badge) {
     const { width, height } = page.getViewport({ scale: 1 })
     const viewport = page.getViewport({ scale: side / Math.min(width, height) })
     const canvas = document.createElement('canvas')
-    canvas.className = 'page'
     canvas.width = Math.ceil(viewport.width)
     canvas.height = Math.ceil(viewport.height)
     await page.render({ canvas, viewport }).promise
-    badge.replaceWith(canvas)
+    // shown as an image, so the card draws a pdf the way it draws a photo
+    const image = new Image()
+    image.className = 'page'
+    image.alt = ''
+    image.src = URL.createObjectURL(await new Promise(done => canvas.toBlob(done)))
+    await image.decode()
+    URL.revokeObjectURL(image.src)
+    badge.replaceWith(image)
   } finally { task.destroy() }
 }
 if (pdfs.length) {
@@ -154,8 +160,14 @@ document.addEventListener('click', async e => {
   const del = e.target.closest('[data-delete]')
   if (del) {
     const key = del.dataset.delete
-    if (!confirm('Delete ' + key.split('/').pop() + '? Its link stops working at once.')) return
-    const r = await s3(key, { method: 'DELETE' })
+    // a key ending in / is a collection. S3 deletes one key at a time, so
+    // the app deletes the whole of it
+    const dir = key.endsWith('/')
+    const name = key.split('/').at(dir ? -2 : -1)
+    if (!confirm('Delete ' + name + (dir ? ' and everything in it? Links to its items stop' : '? Its link stops') + ' working at once.')) return
+    const r = dir
+      ? await fetch('/grubbery/pail/delete/' + spell(key), { method: 'POST', credentials: 'same-origin' })
+      : await s3(key, { method: 'DELETE' })
     if (!r.ok) { say('Could not delete (' + r.status + ')'); return }
     if (del.dataset.back) location.href = del.dataset.back
     else del.closest('.card').remove()
