@@ -33,6 +33,23 @@
     (expect-eq:test !>('/pail/Photos/My%20Cat%20%281%29.jpg') !>((object-url:pl ~['Photos' 'My Cat (1).jpg'])))
     (expect-eq:test !>('/pail/a%20b/C.txt') !>((key-path:pl 'a b/C.txt')))
   ==
+::  only an exact pdf type goes without the sandbox
+::
+++  test-kind
+  |.  ;:  weld
+    (expect-eq:test !>(%pdf) !>(`@tas`(kind:pl 'application/pdf')))
+    (expect-eq:test !>(%other) !>(`@tas`(kind:pl 'application/pdf;,text/html')))
+    (expect-eq:test !>(%image) !>(`@tas`(kind:pl 'image/PNG')))
+  ==
+::
+++  test-text-top
+  |.  ;:  weld
+    (expect-eq:test !>(`(unit @t)`[~ 'a\0ab']) !>((text-top:pl (as-octs:mimes:html 'a\0ab'))))
+    (expect-eq:test !>(`(unit @t)`~) !>((text-top:pl [0 0])))
+    (expect-eq:test !>(`(unit @t)`~) !>((text-top:pl [4 'PK\03'])))
+    ::  trailing zero bytes count
+    (expect-eq:test !>(`(unit @t)`~) !>((text-top:pl [4 'ab'])))
+  ==
 ::  the AWS documentation's GET Object example, signed with a header
 ::
 ++  test-sigv4-header

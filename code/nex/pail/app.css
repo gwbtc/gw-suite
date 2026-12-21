@@ -71,10 +71,30 @@ form.share { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   display: flex; flex-direction: column; color: var(--fg); text-decoration: none; position: relative;
 }
 .card.over { outline: 2px solid var(--link); }
-.thumb, .shots { aspect-ratio: 1; background: var(--chip); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.thumb, .shots { container-type: inline-size; aspect-ratio: 1; background: var(--chip); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.thumb { text-decoration: none; }
 .thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; }
-.shots { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px; }
+.shots { display: grid; grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); gap: 2px; }
 .shots img, .shots video { width: 100%; height: 100%; object-fit: cover; }
+.shots > :only-child { grid-area: 1 / 1 / 3 / 3; }
+/* a collection inside a collection: the same four cells, one cell big */
+.shots .shots { width: 100%; height: 100%; gap: 1px; }
+/* the top of a text file. sizes are shares of the square it sits in, so
+   it shows the same lines at every depth */
+.text {
+  width: 100%; height: 100%; min-width: 0; overflow: hidden; padding: 6cqw 6cqw 0;
+  background: var(--panel); color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 4.4cqw/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.shots > .text:not(:only-child) { padding: 3cqw 3cqw 0; font-size: 2.2cqw; }
+/* the first page of a pdf. browsers will not draw one this small, so the
+   viewer is four times the size and scaled down, and set out by the
+   margin the viewer puts round a page. clicks go to the card */
+.pdf { width: 100%; height: 100%; min-width: 0; overflow: hidden; }
+.pdf iframe {
+  width: calc(400% + 12px); height: calc(400% + 12px); margin: -1.5px 0 0 -1.5px; transform: scale(.25); transform-origin: 0 0;
+  border: 0; pointer-events: none;
+}
 .collection .shots:empty::after { content: ""; }
 .label { padding: 7px 10px; display: flex; flex-direction: column; min-width: 0; }
 .label .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -89,6 +109,8 @@ form.share { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase;
   font-size: 18px; font-weight: 600; color: var(--soft);
 }
+.shots .badge { place-self: center; max-width: 100%; overflow: hidden; }
+.shots > .badge:not(:only-child) { font-size: 9cqw; }
 .detail { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 20px; }
 @media (max-width: 760px) { .detail { grid-template-columns: 1fr; } }
 .stage {

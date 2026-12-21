@@ -8,12 +8,16 @@
 /<  fi  /lib/feather-icons.hoon
 |%
 ::  $item: a stored file as a page shows it. .names are its grub names
-::  under /objects.
+::  under /objects, and .top its first lines, if it is text.
 ::
-+$  item  [names=path key=@t type=@t size=@ud when=@da open=?]
++$  item  [names=path key=@t type=@t size=@ud when=@da open=? top=(unit @t)]
+::  $shot: a cell of a collection's picture: an item, or four items of a
+::  collection inside it. a picture has four cells, or one that fills it.
+::
++$  shot  (each item (list item))
 ::  $tile: a collection as its parent shows it
 ::
-+$  tile  [names=path count=@ud shots=(list item) open=?]
++$  tile  [names=path count=@ud shots=(list shot) open=?]
 ::  $link: how an item is shared: its plain url and whether eyre caches
 ::  it, or presigned urls, each with how long it lasts
 ::
@@ -112,14 +116,23 @@
     ;span.muted: {?:(open "New items here are public." "New items here are private.")}
     ;button.small(type "submit"): {?:(open "Make private" "Make public")}
   ==
-::  +tile-card: a collection, showing its newest pictures and a count
+::  +tile-card: a collection, showing what is in it and a count
 ::
 ++  tile-card
   |=  =tile
   ^-  manx
   ;a.card.collection(href (trip (in-url names.tile)), data-dir (trip (dir-key names.tile)))
     ;div.shots
-      ;*  (turn shots.tile |=(=item (preview item |)))
+      ;*  %+  turn  shots.tile
+          |=  =shot
+          ^-  manx
+          ?-    -.shot
+              %&  (preview p.shot %thumb)
+              %|
+            ;div.shots
+              ;*  (turn p.shot |=(=item (preview item %tiny)))
+            ==
+          ==
     ==
     ;div.label
       ;span.name: {(trip (de-name:pl (rear names.tile)))}
@@ -135,7 +148,7 @@
   =/  src=tape  (trip (key-path:pl key.item))
   ;div.card.item(draggable "true", data-key (trip key.item))
     ;a.thumb(href (trip (item-url names.item)))
-      ;+  (preview item |)
+      ;+  (preview item %thumb)
     ==
     ;div.label
       ;span.name(title name): {name}
@@ -155,11 +168,13 @@
       ==
     ==
   ==
-::  +preview: an item as a picture, a player, or a badge of its type.
-::  .big is the detail page's, with controls.
+::  +preview: an item as a picture, a player, its first lines, or a badge
+::  of its type. %full is the detail page's, with controls. app.js turns
+::  a pdf's badge into its first page, but not at %tiny, where one tile
+::  could start sixteen pdf viewers.
 ::
 ++  preview
-  |=  [=item big=?]
+  |=  [=item size=?(%full %thumb %tiny)]
   ^-  manx
   =/  src=tape  (trip (key-path:pl key.item))
   ?-    (kind:pl type.item)
@@ -167,17 +182,24 @@
     ;img(src src, loading "lazy", alt "");
   ::
       %video
-    ?:  big
+    ?:  ?=(%full size)
       ;video(src src, controls "", preload "metadata");
     ;video(src src, muted "", preload "metadata");
   ::
       %audio
-    ?:  big
+    ?:  ?=(%full size)
       ;audio(src src, controls "");
     ;span.badge: audio
   ::
+      %pdf
+    ?.  ?=(%thumb size)
+      ;span.badge: pdf
+    ;span.badge(data-pdf src): pdf
+  ::
       %other
-    ;span.badge: {(badge item)}
+    ?:  |(?=(%full size) ?=(~ top.item))
+      ;span.badge: {(badge item)}
+    ;pre.text(aria-hidden "true"): {(trip u.top.item)}
   ==
 ::  +detail: one item: a large preview, what it is, who can see it, its
 ::  link, and moving or deleting it
@@ -191,7 +213,7 @@
   %^  document  name  here
   :~  ;section.detail
         ;div.stage
-          ;+  (preview item &)
+          ;+  (preview item %full)
         ==
         ;div.facts
           ;h1: {name}

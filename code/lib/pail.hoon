@@ -182,17 +182,20 @@
   (crip ((x-co:co 64) (rev 3 32 (shay p.data q.data))))
 ::  +object-headers: what every answer carrying an object says. sandbox
 ::  keeps an uploaded html or svg file from running script on the ship's
-::  own origin, with the owner's session.
+::  own origin, with the owner's session. a pdf goes without it, as chrome
+::  will not show a sandboxed pdf, and its script never sees the page.
 ::
 ++  object-headers
   |=  =object
   ^-  header-list:http
   %+  weld
-    :~  ['content-type' type.object]
+    ^-  header-list:http
+    :*  ['content-type' type.object]
         ['etag' (etag data.object)]
         ['x-content-type-options' 'nosniff']
-        ['content-security-policy' 'sandbox']
         ['access-control-allow-origin' '*']
+        ?:  ?=(%pdf (kind type.object))  ~
+        ['content-security-policy' 'sandbox']~
     ==
   %+  turn  ~(tap by meta.object)
   |=([k=@t v=@t] [(cat 3 'x-amz-meta-' k) v])
@@ -210,17 +213,36 @@
   =/  bare=@t  (trim (head (split-on type ';')))
   %+  turn  (split-on (crip (cass (trip bare))) '/')
   |=(s=@t ^-(@ta ^-(@ s)))
-::  +kind: what a content-type previews as
+::  +kind: what a content-type previews as. a pdf is matched whole: a
+::  browser reads 'application/pdf;,text/html' as html, and +object-headers
+::  must not serve that without its sandbox.
 ::
 ++  kind
   |=  type=@t
-  ^-  ?(%image %video %audio %other)
-  =/  top=@t  (head (split-on (crip (cass (trip type))) '/'))
-  ?+  top  %other
+  ^-  ?(%image %video %audio %pdf %other)
+  =/  low=@t  (crip (cass (trip type)))
+  ?:  =('application/pdf' low)  %pdf
+  ?+  (head (split-on low '/'))  %other
     %image  %image
     %video  %video
     %audio  %audio
   ==
+::  +text-top: the first 2 KB of a file that reads as text, for its
+::  thumbnail. the bytes decide, since many text files arrive as
+::  octet-stream: a control byte other than tab, newline, form feed or
+::  return in the first 512 means binary.
+::
+++  text-top
+  |=  data=octs
+  ^-  (unit @t)
+  ?:  =(0 p.data)  ~
+  ::  a cord drops trailing zero bytes, so ask for each byte by place
+  ?.  %+  levy  (gulf 0 (dec (min 512 p.data)))
+      |=  i=@ud
+      =/  c=@  (cut 3 [i 1] q.data)
+      |((gte c ' ') ?=(?(%9 %10 %12 %13) c))
+    ~
+  `(end [3 2.048] q.data)
 ::
 ::  text
 ::

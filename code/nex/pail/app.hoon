@@ -686,7 +686,7 @@
       [label (presign:pl u.acc (region conf) origin key now secs)]
     %-  give-page
     %^  detail:ui
-      [names key type.obj p.data.obj when.u.got open.obj]
+      [names key type.obj p.data.obj when.u.got open.obj ~]
       link
     ?.  ?=([%ball *] view)  ~[~]
     [~ (sort (dirs-of ball.view ~) |=([a=path b=path] (aor (spud a) (spud b))))]
@@ -927,13 +927,15 @@
   ?.  ?&(?=(^ fil.+.i.kids) (~(has by contents.u.fil.+.i.kids) marker))
     rest
   [[(cat 3 (names-key:pl (snoc at name)) '/') 0 empty-etag:pl when] rest]
-::  +items: the objects directly in a ball, newest first
+::  +items: the objects directly in a ball, newest first, then by name
 ::
 ++  items
   |=  [=ball:tarball =wave:nexus at=path]
   ^-  (list item:ui)
   =/  dates=(map @ta cass:clay)  ?~(fil.wave ~ file.u.fil.wave)
-  =-  (sort - |=([a=item:ui b=item:ui] (gth when.a when.b)))
+  =-  %+  sort  -
+      |=  [a=item:ui b=item:ui]
+      ?:(=(when.a when.b) (aor key.a key.b) (gth when.a when.b))
   ?~  fil.ball  ~
   %+  murn  ~(tap by contents.u.fil.ball)
   |=  [name=@ta =sang:tarball gain=? bang=(unit tang)]
@@ -948,21 +950,76 @@
       p.data.u.obj
       da:(~(gut by dates) name *cass:clay)
       open.u.obj
+      ?.(?=(%other (kind:pl type.u.obj)) ~ (text-top:pl data.u.obj))
   ==
+::  +folds: the collections directly in a ball, alphabetically, whatever
+::  their case. the grub name settles a tie.
+::
+++  folds
+  |=  =ball:tarball
+  ^-  (list [name=@ta kid=ball:tarball])
+  %+  sort  ~(tap by dir.ball)
+  |=  [a=[name=@ta *] b=[name=@ta *]]
+  (aor (alpha name.a) (alpha name.b))
+::  +alpha: what a collection's name sorts by
+::
+++  alpha
+  |=  name=@ta
+  ^-  [@t @ta]
+  [(crip (cass (trip (de-name:pl name)))) name]
+::  +under: every item in a ball at any depth: its own newest first, then
+::  those of each collection in turn
+::
+++  under
+  |=  [=ball:tarball =wave:nexus at=path]
+  ^-  (list item:ui)
+  =/  down=(list (list item:ui))
+    %+  turn  (folds ball)
+    |=  [name=@ta kid=ball:tarball]
+    (under kid (~(gut by dir.wave) name *wave:nexus) (snoc at name))
+  (zing [(items ball wave at) down])
+::  +tiled: what a square shows of a list: the first four as a grid, or
+::  the first alone when there are fewer, so no cell is ever blank
+::
+++  tiled
+  |*  all=(list)
+  (scag ?:((lth (lent all) 4) 1 4) all)
+::  +shots: a collection's picture, tiled from what its page lists, in
+::  that order: its collections by name, then its items newest first. a
+::  collection's own cell is tiled from the items under it; one with no
+::  items gets no cell.
+::
+++  shots
+  |=  [=ball:tarball =wave:nexus at=path]
+  ^-  (list shot:ui)
+  =/  subs=(list shot:ui)
+    %+  murn  (folds ball)
+    |=  [name=@ta kid=ball:tarball]
+    ^-  (unit shot:ui)
+    =/  inside=(list item:ui)
+      (under kid (~(gut by dir.wave) name *wave:nexus) (snoc at name))
+    =/  few=(list item:ui)  (tiled inside)
+    ?~  few  ~
+    ?~(t.few `[%& i.few] `[%| few])
+  =/  own=(list shot:ui)
+    (turn (items ball wave at) |=(=item:ui `shot:ui`[%& item]))
+  =/  all=(list shot:ui)  (tiled `(list shot:ui)`(weld subs own))
+  ::  a collection alone in the square fills it with its own four cells
+  ?.  ?=([[%| *] ~] all)  all
+  (turn p.i.all |=(=item:ui `shot:ui`[%& item]))
 ::  +tiles: the collections directly in a ball, by name
 ::
 ++  tiles
   |=  [=ball:tarball =wave:nexus at=path conf=json]
   ^-  (list tile:ui)
-  =-  (sort - |=([a=tile:ui b=tile:ui] (aor (rear names.a) (rear names.b))))
-  %+  turn  `(list [@ta ball:tarball])`~(tap by dir.ball)
+  %+  turn  (folds ball)
   |=  [name=@ta kid=ball:tarball]
   ^-  tile:ui
   =/  names=path  (snoc at name)
-  =/  inside=(list item:ui)  (items kid (~(gut by dir.wave) name *wave:nexus) names)
+  =/  kid-wave=wave:nexus  (~(gut by dir.wave) name *wave:nexus)
   :^    names
-      (add (lent inside) ~(wyt by dir.kid))
-    (scag 4 (skim inside |=(i=item:ui ?=(?(%image %video) (kind:pl type.i)))))
+      (add (lent (items kid kid-wave names)) ~(wyt by dir.kid))
+    (shots kid kid-wave names)
   (dir-open conf names)
 ::  +dirs-of: every directory in a ball, as names
 ::

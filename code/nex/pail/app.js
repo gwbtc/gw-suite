@@ -41,6 +41,20 @@ async function move(key, dir) {
   return to
 }
 
+// a pdf's thumbnail is its first page in the browser's own viewer. a
+// browser without one would download the file, so there the badge stays.
+if (navigator.pdfViewerEnabled) for (const badge of document.querySelectorAll('[data-pdf]')) {
+  const page = document.createElement('div')
+  const view = document.createElement('iframe')
+  page.className = 'pdf'
+  view.loading = 'lazy'
+  view.tabIndex = -1
+  view.title = 'First page'
+  view.src = badge.dataset.pdf + '#toolbar=0&navpanes=0&scrollbar=0&view=FitH'
+  page.append(view)
+  badge.replaceWith(page)
+}
+
 // dropping files on a collection tile or a breadcrumb uploads them into
 // that collection, and anywhere else below the header into this one.
 // dropping an item on a tile or a breadcrumb moves it there.
