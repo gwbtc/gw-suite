@@ -116,6 +116,13 @@
               ;span: Upload files
               ;input#pick(type "file", multiple "");
             ==
+            ::  the camera, on a phone. `capture` asks for the rear lens
+            ::  directly rather than the chooser, and a desktop that has
+            ::  no camera ignores it and picks an image file instead.
+            ;label.button.shoot
+              ;span: Take photo
+              ;input#snap(type "file", accept "image/*", capture "environment");
+            ==
             ;button#new-collection(type "button"): New collection
           ==
         ==

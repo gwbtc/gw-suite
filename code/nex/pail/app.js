@@ -148,6 +148,15 @@ document.addEventListener('dragend', () => { dragged = null })
 const pick = $('pick')
 if (pick) pick.addEventListener('change', () => upload(here, [...pick.files]))
 
+// the camera gives one file and keeps it selected, so clear the input
+// after: pointing at the same shot twice should upload twice.
+const snap = $('snap')
+if (snap) snap.addEventListener('change', async () => {
+  const shots = [...snap.files]
+  snap.value = ''
+  if (shots.length) await upload(here, shots)
+})
+
 const fresh = $('new-collection')
 if (fresh) fresh.addEventListener('click', async () => {
   const name = (prompt('Name the collection') || '').trim().replace(/\//g, '-')
