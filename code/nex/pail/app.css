@@ -44,9 +44,10 @@ button:hover, a.button:hover, label.button:hover { background: var(--chip); }
    POINTER, not the width: a desktop window dragged narrow still has a
    mouse and no camera, and a touchscreen laptop keeps its mouse. Where
    `capture` does nothing the button is only a worse Upload files, so it
-   is not there at all. */
-.shoot { display: none; }
-@media (pointer: coarse) { .shoot { display: inline-block; } }
+   is not there at all. Written as label.button.shoot because the rule
+   above sets display on label.button and outweighs a bare class. */
+label.button.shoot { display: none; }
+@media (pointer: coarse) { label.button.shoot { display: inline-block; } }
 .small { padding: 2px 9px; font-size: 11.5px; }
 .danger { color: var(--bad-fg); border-color: var(--bad-line); }
 input, select {
